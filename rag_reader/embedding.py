@@ -54,6 +54,12 @@ class EmbeddingModel(Embeddings):
         except (AttributeError, IndexError, KeyError, TypeError):
             revision = "unknown"
         return f"{self.model_name}@{revision}|normalized={int(self.normalize_embeddings)}"
+
+    def vector_dimension(self) -> int | None:
+        model = self._get_model()
+        describe = getattr(model, "get_sentence_embedding_dimension", None)
+        return describe() if callable(describe) else None
+
     def embed_query(self, text: str) -> List[float]:
         return self.embed(text)
 

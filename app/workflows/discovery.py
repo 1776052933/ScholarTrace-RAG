@@ -8,12 +8,12 @@ from langgraph.graph import END, START, StateGraph
 
 class DiscoveryState(TypedDict, total=False):
     query: str
+    publication_date_from: str | None
     publication_date_to: str | None
     analysis: Any
     decomposition: Any
     search_result: Any
     search_elapsed: float
-    ranking_result: Any
     stages: dict[str, Any]
 
 
@@ -57,6 +57,8 @@ class DiscoveryGraph:
 
         self.check_cancel()
         payload = _model_data(state["decomposition"])
+        if state["publication_date_from"]:
+            payload["publication_date_from"] = state["publication_date_from"]
         if state["publication_date_to"]:
             payload["publication_date_to"] = state["publication_date_to"]
         result, elapsed = _timed("search_agent", self.workflow.search_agent.run, payload)
@@ -73,6 +75,7 @@ class DiscoveryGraph:
         self.check_cancel()
         expansion, elapsed = _timed("citation_tracking", self.workflow.citation_tracker.expand,
                                     state["query"], list(_value(state["search_result"], "papers") or []),
+                                    publication_date_from=state["publication_date_from"],
                                     publication_date_to=state["publication_date_to"])
         result = _replace_papers(state["search_result"], expansion.papers)
         return {"search_result": result, "stages": {
@@ -86,8 +89,10 @@ class DiscoveryGraph:
         result, elapsed = _timed("ranking_agent", self.workflow.ranking_agent.run,
                                  _model_data(state["analysis"]), state["search_result"])
         self.check_cancel()
-        return {"ranking_result": result, "stages": {
+        return {"stages": {
             **state["stages"], "ranking_agent": _stage(result, elapsed)}}
 
-    def invoke(self, query, publication_date_to=None, *, config=None):
-        return self.graph.invoke({"query": query, "publication_date_to": publication_date_to}, config=config)
+    def invoke(self, query, publication_date_to=None, *, publication_date_from=None, config=None):
+        return self.graph.invoke({
+            "query": query, "publication_date_from": publication_date_from, "publication_date_to": publication_date_to,
+        }, config=config)

@@ -109,9 +109,8 @@ def test_application_workflow_uses_search_graph(tmp_path):
                         evaluator=_Evaluator(), reflector=_Reflector())
     workflow = AutoPaperWorkflow(
         query_understanding=object(), query_decomposition=object(),
-        search_agent=agent, ranking_agent=object(), literature_service=object(),
-        enable_rag=False, enable_citation_tracking=False,
-        chroma_directory=str(tmp_path / "chroma"),
+        search_agent=agent, ranking_agent=object(), enable_citation_tracking=False,
+        checkpoint_path=tmp_path / "search_graph.sqlite3",
     )
     assert isinstance(workflow.search_agent, GraphSearchAgent)
     assert workflow.search_agent.checkpoint_path == tmp_path / "search_graph.sqlite3"
@@ -209,7 +208,7 @@ def test_mcp_tools_reuse_api(monkeypatch):
 
     monkeypatch.setattr(server, "_api", fake_api)
     assert server.search_papers("test")["job_id"] == "job-1"
-    assert calls[0][2]["download_papers"] is False
+    assert calls[0][2] == {"query": "test", "max_search_rounds": 2}
     assert server.ask_papers(["a", "b"], "compare")["answer_id"] == "answer-1"
     assert server.get_evidence("answer-1")[0]["page"] == 2
 

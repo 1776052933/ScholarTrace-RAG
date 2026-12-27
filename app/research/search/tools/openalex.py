@@ -31,13 +31,15 @@ class OpenAlexTool:
         query: str,
         limit: int = 10,
         publication_date_to: str | None = None,
+        *,
+        publication_date_from: str | None = None,
     ) -> List[PaperMetadata]:
         if not query.strip() or limit < 1:
             return []
         values = {"search": query, "per-page": min(limit, 100)}
-        cutoff = _iso_date(publication_date_to)
-        if cutoff:
-            values["filter"] = f"to_publication_date:{cutoff}"
+        filters = publication_filters(publication_date_from, publication_date_to)
+        if filters:
+            values["filter"] = ",".join(filters)
         if self.api_key:
             values["api_key"] = self.api_key
         if self.mailto:
@@ -69,6 +71,14 @@ def search(query: str, limit: int = 10) -> List[PaperMetadata]:
         mailto=os.getenv("OPENALEX_MAILTO", ""),
         api_key=os.getenv("OPENALEX_API_KEY", ""),
     ).search(query, limit)
+
+
+def publication_filters(start: str | None, end: str | None) -> list[str]:
+    filters = []
+    for field, value in (("from_publication_date", start), ("to_publication_date", end)):
+        if parsed := _iso_date(value):
+            filters.append(f"{field}:{parsed}")
+    return filters
 
 
 def paper_from_openalex_work(

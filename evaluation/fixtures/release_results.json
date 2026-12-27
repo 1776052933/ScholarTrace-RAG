@@ -1,0 +1,1295 @@
+{
+  "discovery": {
+    "all": {
+      "n": 50,
+      "completed": 50,
+      "candidates_nonempty": 50,
+      "any_hit": 33,
+      "hit_at_5": 20,
+      "hit_at_10": 24,
+      "mrr_at_10": 0.3093,
+      "p50": 101.7,
+      "p95": 122.99
+    },
+    "litsearch": {
+      "n": 38,
+      "completed": 38,
+      "candidates_nonempty": 38,
+      "any_hit": 22,
+      "hit_at_5": 11,
+      "hit_at_10": 15,
+      "mrr_at_10": 0.2272,
+      "p50": 98.69,
+      "p95": 123.65
+    },
+    "acl": {
+      "n": 4,
+      "completed": 4,
+      "candidates_nonempty": 4,
+      "any_hit": 4,
+      "hit_at_5": 4,
+      "hit_at_10": 4,
+      "mrr_at_10": 0.75,
+      "p50": 113.56,
+      "p95": 122.56
+    },
+    "iclr": {
+      "n": 4,
+      "completed": 4,
+      "candidates_nonempty": 4,
+      "any_hit": 3,
+      "hit_at_5": 1,
+      "hit_at_10": 1,
+      "mrr_at_10": 0.25,
+      "p50": 114.84,
+      "p95": 119.68
+    },
+    "pub": {
+      "n": 4,
+      "completed": 4,
+      "candidates_nonempty": 4,
+      "any_hit": 4,
+      "hit_at_5": 4,
+      "hit_at_10": 4,
+      "mrr_at_10": 0.7083,
+      "p50": 105.19,
+      "p95": 118.54
+    },
+    "stage_medians": {
+      "query_understanding": 11.56,
+      "query_decomposition": 17.45,
+      "search_agent": 13.38,
+      "ranking_agent": 58.82
+    },
+    "top5_pdf_links": 225,
+    "top5_papers": 250,
+    "breakdown": {
+      "top10": 24,
+      "absent_from_search": 17,
+      "below10": 9
+    },
+    "hit_sources": {
+      "openalex": 23,
+      "google_scholar": 23,
+      "arxiv": 5,
+      "acl_anthology": 4,
+      "pubmed": 1
+    }
+  },
+  "pairs": {
+    "base": {
+      "complete": 24,
+      "fact_matches": 43,
+      "both_facts": 19,
+      "both_cited": 19,
+      "both_facts_and_citations": 16,
+      "missing": 6,
+      "abstained_b": 5
+    },
+    "scoped": {
+      "complete": 24,
+      "fact_matches": 40,
+      "both_facts": 17,
+      "both_cited": 15,
+      "both_facts_and_citations": 14,
+      "missing": 6,
+      "abstained_b": 4
+    },
+    "labeled": {
+      "complete": 24,
+      "fact_matches": 44,
+      "both_facts": 20,
+      "both_cited": 19,
+      "both_facts_and_citations": 15,
+      "missing": 6,
+      "abstained_b": 3
+    }
+  },
+  "single": {
+    "off": {
+      "n": 100,
+      "supplemental": 0,
+      "f1": 0.39342,
+      "hit": 53,
+      "complete": 38,
+      "cited": 39,
+      "correct_refusal": 9,
+      "over_refusal": 4
+    },
+    "on": {
+      "n": 100,
+      "supplemental": 100,
+      "f1": 0.43146,
+      "hit": 62,
+      "complete": 48,
+      "cited": 42,
+      "correct_refusal": 10,
+      "over_refusal": 2
+    },
+    "skip_yes_no": {
+      "n": 100,
+      "supplemental": 72,
+      "f1": 0.43964,
+      "hit": 59,
+      "complete": 44,
+      "cited": 42,
+      "correct_refusal": 11,
+      "over_refusal": 3
+    }
+  },
+  "search_cases": [
+    {
+      "id": "acl-01",
+      "seconds": 117.35,
+      "ranks": [
+        1
+      ],
+      "candidates": 73,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 11.730171,
+        "query_decomposition": 24.980932,
+        "search_agent": 14.539444,
+        "ranking_agent": 66.082465
+      }
+    },
+    {
+      "id": "acl-02",
+      "seconds": 122.56,
+      "ranks": [
+        2
+      ],
+      "candidates": 104,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 19.225099,
+        "query_decomposition": 19.322011,
+        "search_agent": 14.377726,
+        "ranking_agent": 69.509892
+      }
+    },
+    {
+      "id": "acl-03",
+      "seconds": 107.63,
+      "ranks": [
+        1
+      ],
+      "candidates": 74,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 12.478196,
+        "query_decomposition": 20.366936,
+        "search_agent": 13.679926,
+        "ranking_agent": 60.619292
+      }
+    },
+    {
+      "id": "acl-04",
+      "seconds": 109.77,
+      "ranks": [
+        2
+      ],
+      "candidates": 61,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 13.53247,
+        "query_decomposition": 21.388161,
+        "search_agent": 14.068065,
+        "ranking_agent": 60.76665
+      }
+    },
+    {
+      "id": "iclr-01",
+      "seconds": 110.58,
+      "ranks": [
+        33
+      ],
+      "candidates": 76,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 17.573167,
+        "query_decomposition": 20.890328,
+        "search_agent": 14.140711,
+        "ranking_agent": 57.838015
+      }
+    },
+    {
+      "id": "iclr-02",
+      "seconds": 110.97,
+      "ranks": [
+        1
+      ],
+      "candidates": 83,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 17.295501,
+        "query_decomposition": 16.301478,
+        "search_agent": 16.296993,
+        "ranking_agent": 60.285813
+      }
+    },
+    {
+      "id": "iclr-03",
+      "seconds": 118.7,
+      "ranks": [
+        null
+      ],
+      "candidates": 63,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 18.390082,
+        "query_decomposition": 26.544067,
+        "search_agent": 13.494434,
+        "ranking_agent": 60.200565
+      }
+    },
+    {
+      "id": "iclr-04",
+      "seconds": 119.68,
+      "ranks": [
+        13
+      ],
+      "candidates": 40,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 14.339046,
+        "query_decomposition": 23.222223,
+        "search_agent": 13.383053,
+        "ranking_agent": 68.712846
+      }
+    },
+    {
+      "id": "litsearch_0010",
+      "seconds": 93.36,
+      "ranks": [
+        null
+      ],
+      "candidates": 78,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 7.61763,
+        "query_decomposition": 14.330466,
+        "search_agent": 12.357587,
+        "ranking_agent": 58.933608
+      }
+    },
+    {
+      "id": "litsearch_0011",
+      "seconds": 94.62,
+      "ranks": [
+        3
+      ],
+      "candidates": 64,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 10.355553,
+        "query_decomposition": 16.318802,
+        "search_agent": 13.370472,
+        "ranking_agent": 54.555619
+      }
+    },
+    {
+      "id": "litsearch_0045",
+      "seconds": 93.91,
+      "ranks": [
+        2
+      ],
+      "candidates": 43,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 17.133207,
+        "query_decomposition": 12.935847,
+        "search_agent": 12.368272,
+        "ranking_agent": 51.228793
+      }
+    },
+    {
+      "id": "litsearch_0050",
+      "seconds": 94.51,
+      "ranks": [
+        null
+      ],
+      "candidates": 43,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 9.943522,
+        "query_decomposition": 17.937853,
+        "search_agent": 14.157756,
+        "ranking_agent": 52.41402
+      }
+    },
+    {
+      "id": "litsearch_0080",
+      "seconds": 97.68,
+      "ranks": [
+        null,
+        null
+      ],
+      "candidates": 43,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 10.356655,
+        "query_decomposition": 19.597391,
+        "search_agent": 14.1628,
+        "ranking_agent": 53.511408
+      }
+    },
+    {
+      "id": "litsearch_0086",
+      "seconds": 74.91,
+      "ranks": [
+        null
+      ],
+      "candidates": 86,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 6.238066,
+        "query_decomposition": 10.427706,
+        "search_agent": 12.038976,
+        "ranking_agent": 46.183563
+      }
+    },
+    {
+      "id": "litsearch_0087",
+      "seconds": 113.15,
+      "ranks": [
+        null
+      ],
+      "candidates": 50,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 12.627017,
+        "query_decomposition": 22.947876,
+        "search_agent": 15.931214,
+        "ranking_agent": 61.611755
+      }
+    },
+    {
+      "id": "litsearch_0128",
+      "seconds": 118.97,
+      "ranks": [
+        29
+      ],
+      "candidates": 58,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 11.499919,
+        "query_decomposition": 21.006623,
+        "search_agent": 13.367865,
+        "ranking_agent": 71.75678
+      }
+    },
+    {
+      "id": "litsearch_0129",
+      "seconds": 92.46,
+      "ranks": [
+        1
+      ],
+      "candidates": 70,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 14.964329,
+        "query_decomposition": 16.159469,
+        "search_agent": 12.150071,
+        "ranking_agent": 49.12241
+      }
+    },
+    {
+      "id": "litsearch_0135",
+      "seconds": 102.08,
+      "ranks": [
+        null
+      ],
+      "candidates": 75,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 13.577645,
+        "query_decomposition": 18.465877,
+        "search_agent": 12.817277,
+        "ranking_agent": 57.198531
+      }
+    },
+    {
+      "id": "litsearch_0147",
+      "seconds": 104.82,
+      "ranks": [
+        13
+      ],
+      "candidates": 48,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 15.045001,
+        "query_decomposition": 18.855947,
+        "search_agent": 12.048055,
+        "ranking_agent": 58.836334
+      }
+    },
+    {
+      "id": "litsearch_0163",
+      "seconds": 109.87,
+      "ranks": [
+        null
+      ],
+      "candidates": 55,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 14.772825,
+        "query_decomposition": 20.127313,
+        "search_agent": 15.406017,
+        "ranking_agent": 59.551539
+      }
+    },
+    {
+      "id": "litsearch_0208",
+      "seconds": 101.32,
+      "ranks": [
+        null
+      ],
+      "candidates": 75,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 8.304084,
+        "query_decomposition": 16.026057,
+        "search_agent": 12.816829,
+        "ranking_agent": 64.147174
+      }
+    },
+    {
+      "id": "litsearch_0217",
+      "seconds": 98.62,
+      "ranks": [
+        32
+      ],
+      "candidates": 60,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 11.013831,
+        "query_decomposition": 15.110984,
+        "search_agent": 12.976154,
+        "ranking_agent": 59.504336
+      }
+    },
+    {
+      "id": "litsearch_0231",
+      "seconds": 115.55,
+      "ranks": [
+        10
+      ],
+      "candidates": 64,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 22.983744,
+        "query_decomposition": 18.120616,
+        "search_agent": 16.463293,
+        "ranking_agent": 57.859056
+      }
+    },
+    {
+      "id": "litsearch_0239",
+      "seconds": 83.03,
+      "ranks": [
+        1
+      ],
+      "candidates": 72,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 7.977538,
+        "query_decomposition": 13.970306,
+        "search_agent": 11.768929,
+        "ranking_agent": 49.300521
+      }
+    },
+    {
+      "id": "litsearch_0242",
+      "seconds": 109.37,
+      "ranks": [
+        20
+      ],
+      "candidates": 61,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 11.91998,
+        "query_decomposition": 16.123747,
+        "search_agent": 12.353061,
+        "ranking_agent": 68.905449
+      }
+    },
+    {
+      "id": "litsearch_0295",
+      "seconds": 124.52,
+      "ranks": [
+        32
+      ],
+      "candidates": 53,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 22.235169,
+        "query_decomposition": 16.853784,
+        "search_agent": 14.558464,
+        "ranking_agent": 70.860102
+      }
+    },
+    {
+      "id": "litsearch_0312",
+      "seconds": 97.83,
+      "ranks": [
+        19
+      ],
+      "candidates": 59,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 8.96381,
+        "query_decomposition": 16.387783,
+        "search_agent": 12.739908,
+        "ranking_agent": 59.724305
+      }
+    },
+    {
+      "id": "litsearch_0318",
+      "seconds": 99.05,
+      "ranks": [
+        6
+      ],
+      "candidates": 75,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 7.360686,
+        "query_decomposition": 19.873083,
+        "search_agent": 21.144013,
+        "ranking_agent": 50.662453
+      }
+    },
+    {
+      "id": "litsearch_0336",
+      "seconds": 75.87,
+      "ranks": [
+        null
+      ],
+      "candidates": 70,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 5.41813,
+        "query_decomposition": 11.9283,
+        "search_agent": 11.117503,
+        "ranking_agent": 47.396381
+      }
+    },
+    {
+      "id": "litsearch_0344",
+      "seconds": 111.2,
+      "ranks": [
+        null
+      ],
+      "candidates": 51,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 17.278882,
+        "query_decomposition": 19.976527,
+        "search_agent": 14.972259,
+        "ranking_agent": 58.810597
+      }
+    },
+    {
+      "id": "litsearch_0358",
+      "seconds": 99.68,
+      "ranks": [
+        16
+      ],
+      "candidates": 56,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 6.623115,
+        "query_decomposition": 18.576069,
+        "search_agent": 14.269619,
+        "ranking_agent": 60.1922
+      }
+    },
+    {
+      "id": "litsearch_0359",
+      "seconds": 96.79,
+      "ranks": [
+        5
+      ],
+      "candidates": 73,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 10.632074,
+        "query_decomposition": 17.560614,
+        "search_agent": 12.661708,
+        "ranking_agent": 55.915757
+      }
+    },
+    {
+      "id": "litsearch_0362",
+      "seconds": 88.44,
+      "ranks": [
+        null
+      ],
+      "candidates": 69,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 9.061336,
+        "query_decomposition": 14.76532,
+        "search_agent": 12.08116,
+        "ranking_agent": 52.519869
+      }
+    },
+    {
+      "id": "litsearch_0370",
+      "seconds": 95.0,
+      "ranks": [
+        1
+      ],
+      "candidates": 40,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 11.612693,
+        "query_decomposition": 16.42022,
+        "search_agent": 12.211208,
+        "ranking_agent": 54.745918
+      }
+    },
+    {
+      "id": "litsearch_0377",
+      "seconds": 85.36,
+      "ranks": [
+        null
+      ],
+      "candidates": 60,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 6.904627,
+        "query_decomposition": 14.255252,
+        "search_agent": 11.978671,
+        "ranking_agent": 52.20735
+      }
+    },
+    {
+      "id": "litsearch_0418",
+      "seconds": 98.77,
+      "ranks": [
+        2
+      ],
+      "candidates": 50,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 8.534065,
+        "query_decomposition": 13.954354,
+        "search_agent": 11.975329,
+        "ranking_agent": 64.289965
+      }
+    },
+    {
+      "id": "litsearch_0438",
+      "seconds": 109.36,
+      "ranks": [
+        null
+      ],
+      "candidates": 65,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 16.652468,
+        "query_decomposition": 17.338888,
+        "search_agent": 17.057787,
+        "ranking_agent": 58.297984
+      }
+    },
+    {
+      "id": "litsearch_0453",
+      "seconds": 109.06,
+      "ranks": [
+        6
+      ],
+      "candidates": 43,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 9.521968,
+        "query_decomposition": 18.114375,
+        "search_agent": 18.862289,
+        "ranking_agent": 62.54171
+      }
+    },
+    {
+      "id": "litsearch_0481",
+      "seconds": 79.84,
+      "ranks": [
+        6
+      ],
+      "candidates": 66,
+      "pdf_links": 3,
+      "stages": {
+        "query_understanding": 6.790037,
+        "query_decomposition": 13.699076,
+        "search_agent": 13.151804,
+        "ranking_agent": 46.164336
+      }
+    },
+    {
+      "id": "litsearch_0507",
+      "seconds": 122.99,
+      "ranks": [
+        null
+      ],
+      "candidates": 62,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 9.807321,
+        "query_decomposition": 18.95119,
+        "search_agent": 20.00193,
+        "ranking_agent": 74.135616
+      }
+    },
+    {
+      "id": "litsearch_0509",
+      "seconds": 123.65,
+      "ranks": [
+        null
+      ],
+      "candidates": 76,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 12.231319,
+        "query_decomposition": 18.602833,
+        "search_agent": 14.301739,
+        "ranking_agent": 78.482626
+      }
+    },
+    {
+      "id": "litsearch_0518",
+      "seconds": 80.94,
+      "ranks": [
+        1
+      ],
+      "candidates": 84,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 6.971056,
+        "query_decomposition": 12.31491,
+        "search_agent": 11.921849,
+        "ranking_agent": 49.725613
+      }
+    },
+    {
+      "id": "litsearch_0548",
+      "seconds": 79.75,
+      "ranks": [
+        1
+      ],
+      "candidates": 81,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 6.227766,
+        "query_decomposition": 12.766475,
+        "search_agent": 11.957847,
+        "ranking_agent": 48.786804
+      }
+    },
+    {
+      "id": "litsearch_0556",
+      "seconds": 115.14,
+      "ranks": [
+        2
+      ],
+      "candidates": 57,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 18.236292,
+        "query_decomposition": 22.935751,
+        "search_agent": 15.961809,
+        "ranking_agent": 57.651107
+      }
+    },
+    {
+      "id": "litsearch_0579",
+      "seconds": 102.36,
+      "ranks": [
+        null
+      ],
+      "candidates": 52,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 14.32617,
+        "query_decomposition": 16.402367,
+        "search_agent": 14.3943,
+        "ranking_agent": 57.228766
+      }
+    },
+    {
+      "id": "litsearch_0582",
+      "seconds": 78.8,
+      "ranks": [
+        1
+      ],
+      "candidates": 57,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 5.784708,
+        "query_decomposition": 11.547785,
+        "search_agent": 11.159407,
+        "ranking_agent": 50.287734
+      }
+    },
+    {
+      "id": "pub-01",
+      "seconds": 118.54,
+      "ranks": [
+        1
+      ],
+      "candidates": 48,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 13.697685,
+        "query_decomposition": 23.667594,
+        "search_agent": 14.074147,
+        "ranking_agent": 66.831765
+      }
+    },
+    {
+      "id": "pub-02",
+      "seconds": 97.96,
+      "ranks": [
+        3
+      ],
+      "candidates": 78,
+      "pdf_links": 3,
+      "stages": {
+        "query_understanding": 7.793078,
+        "query_decomposition": 16.845748,
+        "search_agent": 11.980339,
+        "ranking_agent": 61.334788
+      }
+    },
+    {
+      "id": "pub-03",
+      "seconds": 112.43,
+      "ranks": [
+        1
+      ],
+      "candidates": 61,
+      "pdf_links": 4,
+      "stages": {
+        "query_understanding": 11.822906,
+        "query_decomposition": 21.529176,
+        "search_agent": 15.454975,
+        "ranking_agent": 63.459172
+      }
+    },
+    {
+      "id": "pub-04",
+      "seconds": 94.23,
+      "ranks": [
+        2
+      ],
+      "candidates": 82,
+      "pdf_links": 5,
+      "stages": {
+        "query_understanding": 10.462808,
+        "query_decomposition": 16.654665,
+        "search_agent": 13.382227,
+        "ranking_agent": 53.722327
+      }
+    }
+  ],
+  "reading_cases": {
+    "milvus18": [
+      {
+        "index": 0,
+        "scope": "TR",
+        "ttft": 244.22,
+        "seconds": 247.67,
+        "cited": "RT",
+        "full": true
+      },
+      {
+        "index": 1,
+        "scope": "RT",
+        "ttft": 205.55,
+        "seconds": 211.1,
+        "cited": "RT",
+        "full": true
+      },
+      {
+        "index": 2,
+        "scope": "RS",
+        "ttft": 111.31,
+        "seconds": 114.63,
+        "cited": "RS",
+        "full": true
+      },
+      {
+        "index": 3,
+        "scope": "RL",
+        "ttft": 155.15,
+        "seconds": 158.82,
+        "cited": "LR",
+        "full": true
+      },
+      {
+        "index": 4,
+        "scope": "LS",
+        "ttft": 122.02,
+        "seconds": 124.64,
+        "cited": "LS",
+        "full": true
+      },
+      {
+        "index": 5,
+        "scope": "TR",
+        "ttft": 126.27,
+        "seconds": 128.86,
+        "cited": "T",
+        "full": false
+      },
+      {
+        "index": 6,
+        "scope": "SR",
+        "ttft": 82.39,
+        "seconds": 85.37,
+        "cited": "RS",
+        "full": true
+      },
+      {
+        "index": 7,
+        "scope": "TR",
+        "ttft": 92.68,
+        "seconds": 95.4,
+        "cited": "RT",
+        "full": true
+      },
+      {
+        "index": 8,
+        "scope": "RS",
+        "ttft": 101.81,
+        "seconds": 102.98,
+        "cited": "S",
+        "full": false
+      },
+      {
+        "index": 9,
+        "scope": "TL",
+        "ttft": 87.2,
+        "seconds": 89.5,
+        "cited": "LT",
+        "full": true
+      },
+      {
+        "index": 10,
+        "scope": "RLS",
+        "ttft": 56.23,
+        "seconds": 58.63,
+        "cited": "LRS",
+        "full": true
+      },
+      {
+        "index": 11,
+        "scope": "TR",
+        "ttft": 104.67,
+        "seconds": 104.85,
+        "cited": "",
+        "full": false
+      },
+      {
+        "index": 12,
+        "scope": "T",
+        "ttft": 40.88,
+        "seconds": 43.76,
+        "cited": "T",
+        "full": true
+      },
+      {
+        "index": 13,
+        "scope": "T",
+        "ttft": 31.43,
+        "seconds": 32.88,
+        "cited": "T",
+        "full": true
+      },
+      {
+        "index": 14,
+        "scope": "R",
+        "ttft": 28.65,
+        "seconds": 29.53,
+        "cited": "R",
+        "full": true
+      },
+      {
+        "index": 15,
+        "scope": "R",
+        "ttft": 10.94,
+        "seconds": 11.73,
+        "cited": "R",
+        "full": true
+      },
+      {
+        "index": 16,
+        "scope": "R",
+        "ttft": 6.0,
+        "seconds": 6.66,
+        "cited": "R",
+        "full": true
+      },
+      {
+        "index": 17,
+        "scope": "T",
+        "ttft": 36.09,
+        "seconds": 37.2,
+        "cited": "T",
+        "full": true
+      }
+    ],
+    "quick12": [
+      {
+        "index": 0,
+        "scope": "TR",
+        "ttft": 192.2,
+        "seconds": 195.53,
+        "cited": "RT",
+        "full": true
+      },
+      {
+        "index": 1,
+        "scope": "RT",
+        "ttft": 73.2,
+        "seconds": 76.36,
+        "cited": "RT",
+        "full": true
+      },
+      {
+        "index": 2,
+        "scope": "RS",
+        "ttft": 30.77,
+        "seconds": 35.49,
+        "cited": "RS",
+        "full": true
+      },
+      {
+        "index": 3,
+        "scope": "RL",
+        "ttft": 71.42,
+        "seconds": 76.55,
+        "cited": "LR",
+        "full": true
+      },
+      {
+        "index": 4,
+        "scope": "LS",
+        "ttft": 75.23,
+        "seconds": 76.68,
+        "cited": "LS",
+        "full": true
+      },
+      {
+        "index": 5,
+        "scope": "TR",
+        "ttft": 59.06,
+        "seconds": 62.82,
+        "cited": "RT",
+        "full": true
+      },
+      {
+        "index": 6,
+        "scope": "SR",
+        "ttft": 11.83,
+        "seconds": 13.77,
+        "cited": "RS",
+        "full": true
+      },
+      {
+        "index": 7,
+        "scope": "TR",
+        "ttft": 38.16,
+        "seconds": 40.29,
+        "cited": "RT",
+        "full": true
+      },
+      {
+        "index": 8,
+        "scope": "RS",
+        "ttft": 4.33,
+        "seconds": 4.33,
+        "cited": "",
+        "full": false
+      },
+      {
+        "index": 9,
+        "scope": "TL",
+        "ttft": 19.48,
+        "seconds": 22.36,
+        "cited": "LT",
+        "full": true
+      },
+      {
+        "index": 10,
+        "scope": "RLS",
+        "ttft": 15.45,
+        "seconds": 17.83,
+        "cited": "LRS",
+        "full": true
+      },
+      {
+        "index": 11,
+        "scope": "TR",
+        "ttft": 23.54,
+        "seconds": 23.7,
+        "cited": "",
+        "full": false
+      }
+    ],
+    "quick-final": [
+      {
+        "index": 0,
+        "scope": "TR",
+        "ttft": 290.11,
+        "seconds": 291.73,
+        "cited": "RT",
+        "full": true
+      },
+      {
+        "index": 1,
+        "scope": "RT",
+        "ttft": 26.19,
+        "seconds": 28.86,
+        "cited": "RT",
+        "full": true
+      },
+      {
+        "index": 2,
+        "scope": "RS",
+        "ttft": 9.73,
+        "seconds": 13.07,
+        "cited": "RS",
+        "full": true
+      },
+      {
+        "index": 3,
+        "scope": "RL",
+        "ttft": 9.44,
+        "seconds": 11.53,
+        "cited": "LR",
+        "full": true
+      },
+      {
+        "index": 4,
+        "scope": "LS",
+        "ttft": 10.55,
+        "seconds": 11.83,
+        "cited": "LS",
+        "full": true
+      },
+      {
+        "index": 5,
+        "scope": "TR",
+        "ttft": 12.66,
+        "seconds": 14.73,
+        "cited": "T",
+        "full": false
+      },
+      {
+        "index": 6,
+        "scope": "SR",
+        "ttft": 6.2,
+        "seconds": 7.94,
+        "cited": "RS",
+        "full": true
+      },
+      {
+        "index": 7,
+        "scope": "TR",
+        "ttft": 41.43,
+        "seconds": 43.15,
+        "cited": "RT",
+        "full": true
+      },
+      {
+        "index": 8,
+        "scope": "RS",
+        "ttft": 34.92,
+        "seconds": 35.75,
+        "cited": "S",
+        "full": false
+      },
+      {
+        "index": 9,
+        "scope": "TL",
+        "ttft": 10.96,
+        "seconds": 12.98,
+        "cited": "LT",
+        "full": true
+      },
+      {
+        "index": 10,
+        "scope": "RLS",
+        "ttft": 4.38,
+        "seconds": 6.38,
+        "cited": "LRS",
+        "full": true
+      },
+      {
+        "index": 11,
+        "scope": "TR",
+        "ttft": 8.37,
+        "seconds": 8.63,
+        "cited": "",
+        "full": false
+      }
+    ]
+  },
+  "paired_warm": [
+    {
+      "index": 1,
+      "quick": true,
+      "ttft": 11.29,
+      "cited": "RT",
+      "seconds": 13.94
+    },
+    {
+      "index": 1,
+      "quick": false,
+      "ttft": 43.85,
+      "cited": "RT",
+      "seconds": 45.17
+    },
+    {
+      "index": 4,
+      "quick": false,
+      "ttft": 30.6,
+      "cited": "LS",
+      "seconds": 31.95
+    },
+    {
+      "index": 4,
+      "quick": true,
+      "ttft": 7.44,
+      "cited": "LS",
+      "seconds": 8.68
+    },
+    {
+      "index": 8,
+      "quick": true,
+      "ttft": 17.93,
+      "cited": "S",
+      "seconds": 18.75
+    },
+    {
+      "index": 8,
+      "quick": false,
+      "ttft": 29.12,
+      "cited": "S",
+      "seconds": 29.95
+    },
+    {
+      "index": 10,
+      "quick": false,
+      "ttft": 24.12,
+      "cited": "LRS",
+      "seconds": 27.23
+    },
+    {
+      "index": 10,
+      "quick": true,
+      "ttft": 3.52,
+      "cited": "LRS",
+      "seconds": 5.51
+    }
+  ]
+}

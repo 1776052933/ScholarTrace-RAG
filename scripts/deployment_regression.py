@@ -90,7 +90,7 @@ def ingest(client, report):
                                      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
                 session.add(ResearchJobModel(
                     job_id=job_id, job_type="research", query="Reproducible deployment fixtures",
-                    options={"query": "local acceptance", "download_papers": False},
+                    options={"query": "local acceptance"},
                     status="completed", stage="ranking_agent", progress=100,
                     logs=[], retryable=False,
                     result={"stages": {"ranking_agent": {"result": {"papers": metadata}}}},

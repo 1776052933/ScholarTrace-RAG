@@ -73,6 +73,7 @@ class HTTPDownloader(Downloader):
         retry_cfg = self.config.get("retry", {})
         retries = Retry(
             total=retry_cfg.get("max_attempts", 3),
+            other=0,  # Certificate failures do not improve with retries.
             backoff_factor=retry_cfg.get("backoff_factor", 2),
             status_forcelist=[429, 500, 502, 503, 504],
             allowed_methods=["GET", "HEAD"],
@@ -233,6 +234,10 @@ class HTTPDownloader(Downloader):
             if not resume:
                 partial_path.unlink(missing_ok=True)
             return None
+        except requests.exceptions.SSLError:
+            if not resume:
+                partial_path.unlink(missing_ok=True)
+            raise
         except requests.exceptions.RequestException as exc:
             self.logger.error("请求异常: %s — URL: %s", exc, url[:100])
             if not resume:

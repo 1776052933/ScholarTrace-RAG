@@ -9,6 +9,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+RerankerPrecision = Literal["fp32", "int8"]
+
+
 class RAGSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -24,9 +27,14 @@ class RAGSettings(BaseModel):
     milvus_token: str | None = None
     retrieval_mode: Literal["dense", "bm25", "hybrid"] = "hybrid"
     evidence_strategy: Literal["coverage", "balanced"] = "balanced"
-    retrieval_candidate_k: int = Field(default=20, ge=1)
+    retrieval_candidate_k: int = Field(default=50, ge=1)
+    retrieval_search_depth: int = Field(default=100, ge=1)
+    single_paper_candidate_k: int = Field(default=10, ge=1)
+    single_paper_search_depth: int = Field(default=20, ge=1)
+    single_paper_supplement: bool = False
     reranker_enabled: bool = True
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    reranker_precision: RerankerPrecision = "fp32"
     strict_support_enabled: bool = False
     pdf_parser_backend: Literal["pymupdf", "docling"] = "pymupdf"
     llm_model: str = Field(default=DEFAULT_MODEL, min_length=1)
@@ -38,6 +46,19 @@ class RAGSettings(BaseModel):
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("chunk_overlap must be smaller than chunk_size")
         return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def inherit_explicit_retrieval_limits(cls, values: Any) -> Any:
+        """Keep explicit shared overrides working for single-paper questions."""
+        if not isinstance(values, dict):
+            return values
+        values = values.copy()
+        if "retrieval_candidate_k" in values:
+            values.setdefault("single_paper_candidate_k", values["retrieval_candidate_k"])
+        if "retrieval_search_depth" in values:
+            values.setdefault("single_paper_search_depth", values["retrieval_search_depth"])
+        return values
 
     @classmethod
     def from_env(cls) -> "RAGSettings":
@@ -55,6 +76,10 @@ class RAGSettings(BaseModel):
             "retrieval_mode": "RAG_RETRIEVAL_MODE",
             "evidence_strategy": "RAG_EVIDENCE_STRATEGY",
             "retrieval_candidate_k": "RAG_CANDIDATE_K",
+            "retrieval_search_depth": "RAG_SEARCH_DEPTH",
+            "single_paper_candidate_k": "RAG_SINGLE_PAPER_CANDIDATE_K",
+            "single_paper_search_depth": "RAG_SINGLE_PAPER_SEARCH_DEPTH",
+            "single_paper_supplement": "RAG_SINGLE_PAPER_SUPPLEMENT_ENABLED",
             "reranker_model": "RAG_RERANKER_MODEL",
             "pdf_parser_backend": "RAG_PDF_PARSER_BACKEND",
             "llm_model": "DEEPSEEK_MODEL",

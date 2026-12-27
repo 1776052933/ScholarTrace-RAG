@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
@@ -111,23 +112,52 @@ def _result():
     }
 
 
-def test_completed_run_has_readable_details_and_interactive_question_form():
+def test_completed_run_has_readable_details_and_interactive_question_form(monkeypatch):
+    from Auto_Paper_UI import ui_app  # noqa: F401
+    import api_client
+
+    monkeypatch.setattr(api_client, "api_status", lambda: {
+        "connected": False, "database": False, "deepseek": False, "serpapi": False, "openalex": False,
+    })
     app = AppTest.from_file(str(APP_PATH))
     app.run(timeout=20)
     assert not app.exception
 
-    app.session_state["result"] = _result()
+    result = _result()
+    result["stages"]["ranking_agent"]["result"]["papers"].append(
+        {"paper_id": "paper-2", "title": "Candidate only"}
+    )
+    app.session_state["result"] = result
     app.session_state["output_path"] = "result.json"
+    app.session_state["logs"] = ["示例运行日志"]
     app.run(timeout=20)
 
     assert not app.exception
-    assert len(app.dataframe) == 2
-    assert any(area.label == "向当前论文提问" for area in app.text_area)
+    assert len(app.dataframe) == 3
+    assert [(metric.label, metric.value) for metric in app.metric[:3]] == [
+        ("检索结果数", "1 篇"), ("候选论文数", "2 篇"), ("入库论文数", "1 篇"),
+    ]
+    timing = next(item.proto.body for item in app.get("html") if 'id="ap-elapsed-breakdown"' in item.proto.body)
+    assert "各阶段耗时" in timing and "论文检索" in timing and "论文精排" in timing
+    assert "width:100.00%" in timing
+    assert all(expander.label != "运行明细" for expander in app.expander)
+    candidates = next(tab for tab in app.tabs if tab.label == "候选论文")
+    indexed = next(tab for tab in app.tabs if tab.label == "入库论文")
+    cards = [item.proto.body for item in candidates.get("html") if 'class="ap-paper-card"' in item.proto.body]
+    assert any("2. Candidate only" in body for body in cards)
+    assert any('href="https://example.test/paper-1"' in body and "综合得分 86.0 · 高度相关 · 引用数 3" in body
+               for body in cards)
+    assert all("原始精排" not in body for body in cards)
+    indexed_cards = [item.proto.body for item in indexed.get("html") if 'class="ap-paper-card"' in item.proto.body]
+    assert indexed_cards == [card for card in cards if "Example paper" in card]
+    assert all(tab.label != "运行概览" for tab in app.tabs)
+    assert not any(area.label == "论文问题" for area in app.text_area)
+    assert app.button(key="nav_reader").label == "智能阅读"
     assert not any(area.label == "问题" for area in app.text_area)
     assert any(button.label == "开始检索" for button in app.button)
-    assert any(toggle.label == "启用引文追踪" for toggle in app.toggle)
+    assert any(toggle.label == "引文追踪" and toggle.value for toggle in app.toggle)
     assert any(
-        number.label == "论文发表截止年份（可选）"
+        number.label == "截止年份"
         for number in app.number_input
     )
     assert not any(selectbox.label == "日志级别" for selectbox in app.selectbox)
@@ -135,26 +165,54 @@ def test_completed_run_has_readable_details_and_interactive_question_form():
     assert not any(tab.label == "论文关系图" for tab in app.tabs)
     download_buttons = app.get("download_button")
     assert any(
-        button.label == "下载 Top 论文 Markdown 报告"
+        button.label == "下载候选论文 Markdown 报告"
         for button in download_buttons
     )
     assert any(
-        button.label == "下载完整精排论文 CSV"
+        button.label == "下载候选论文 CSV 文件"
         for button in download_buttons
     )
     assert not any(button.label == "下载完整 JSON" for button in download_buttons)
+    assert not any(button.label == "下载运行日志" for button in download_buttons)
+    preview_tabs = {tab.label: tab for tab in app.tabs if tab.label.startswith("预览")}
+    assert set(preview_tabs) == {"预览 Markdown", "预览 CSV"}
+    report = "\n".join(item.value for item in preview_tabs["预览 Markdown"].markdown)
+    assert "Candidate only" in report
+    assert "**作者：**" in report and "\n### 摘要\n" in report
+    assert all(label not in report for label in ("原始精排", "**来源：**", "原始摘要"))
+    grid = preview_tabs["预览 CSV"].dataframe[0]
+    preview = grid.value
+    columns = json.loads(grid.proto.columns)
+    assert list(grid.proto.column_order)[:5] == ["排名", "标题", "年份", "综合得分", "相关等级"]
+    assert set(grid.proto.column_order) == set(preview.columns)
+    assert all(columns[field]["alignment"] == "left" for field in preview.columns)
+    assert columns["标题"]["width"] > columns["排名"]["width"]
+    assert preview["标题"].tolist() == ["Example paper", "Candidate only"]
+    assert preview["综合得分"].iloc[0] == 86.0
+    assert preview["相关等级"].tolist() == ["高度相关", "未分级"]
+    assert {"摘要", "主要来源", "全部来源", "命中查询", "是否进入模型精排"}.isdisjoint(preview.columns)
 
 
-def test_answer_panel_shows_locatable_evidence(monkeypatch):
+def test_answer_panel_opens_evidence_as_a_pdf_page(monkeypatch):
+    from Auto_Paper_UI import ui_app  # noqa: F401 - add the UI directory to the import path
+    import api_client
     import conversation_panel
     import pymupdf as fitz
+    from streamlit.runtime.state.common import user_key_from_element_id
 
+    monkeypatch.setattr(api_client, "api_status", lambda: {"connected": False, "database": False})
     document = fitz.open()
     image_page = document.new_page()
     image_page.insert_text((72, 72), "Highlighted source")
     image = image_page.get_pixmap().tobytes("png")
     document.close()
-    monkeypatch.setattr(conversation_panel, "paper_page_preview", lambda *args: (image, 1))
+    previews = []
+
+    def preview(paper_id, page, excerpt):
+        previews.append((paper_id, page, excerpt))
+        return image, 1
+
+    monkeypatch.setattr(conversation_panel, "paper_page_preview", preview)
     result = _result()
     result["stages"]["rag_reader"]["outputs"]["paper-1"] = {
         "answer": {
@@ -177,18 +235,18 @@ def test_answer_panel_shows_locatable_evidence(monkeypatch):
     app.session_state["result"] = result
     app.run(timeout=20)
 
+    app.button(key="nav_reader").click().run(timeout=20)
     assert not app.exception
-    visible_text = "\n".join(str(item.value) for item in [*app.markdown, *app.get("caption")])
-    assert "Transformer source" in visible_text
-    assert "第 2 页" in visible_text
-    assert "Methods" in visible_text
-    assert "Attention replaces recurrent layers." in visible_text
-    preview_button = next(button for button in app.button
-                          if button.label == "查看并高亮 PDF 第 2 页")
-    preview_button.click().run(timeout=20)
+    evidence = next(panel for panel in app.expander if panel.label == "证据片段（1）")
+    assert not evidence.proto.expanded and not previews
+    app.session_state[user_key_from_element_id(evidence.proto.id)] = True
+    app.run(timeout=20)
+
     assert not app.exception
-    assert app.session_state["active_pdf_preview"]["matches"] == 1
-    assert app.session_state["active_pdf_preview"]["image"] == image
+    assert previews == [("paper-1", 2, "Attention replaces recurrent layers.")]
+    evidence = next(panel for panel in app.expander if panel.label == "证据片段（1）")
+    assert evidence.proto.expanded and len(evidence.get("image")) == 1
+    assert not evidence.markdown and not evidence.button
 
 
 def test_partial_or_failed_job_keeps_result_and_shows_warning(monkeypatch):

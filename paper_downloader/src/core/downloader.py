@@ -99,6 +99,7 @@ class PaperDownloader:
         # 组件（延迟初始化）
         self._search_factory: Optional[SearchFactory] = None
         self._download_manager: Optional[DownloadManager] = None
+        self.attempted_pdf_urls: set[str] | None = None
         self._source_resolver: Optional[DownloadSourceResolver] = None
         self._progress_callback: Optional[Callable[[Paper], None]] = None
 
@@ -157,6 +158,9 @@ class PaperDownloader:
     def _init_download_manager(self) -> DownloadManager:
         """延迟初始化下载管理器。"""
         if self._download_manager is None:
+            if self.attempted_pdf_urls is not None:
+                # HTTPAdapter handles transient failures. Do not repeat the entire URL list.
+                self._config.setdefault("retry", {})["max_attempts"] = 1
             self._download_manager = DownloadManager(
                 config=self._config,
                 max_workers=int(self._config.get("concurrency", {}).get("max_downloads", 3)),
@@ -258,6 +262,14 @@ class PaperDownloader:
         # 添加任务
         for paper in papers_list:
             candidates = resolver.resolve(paper)
+            if self.attempted_pdf_urls is not None:
+                fresh = []
+                for candidate in candidates:
+                    key = candidate.url.split("#", 1)[0]
+                    if key not in self.attempted_pdf_urls:
+                        self.attempted_pdf_urls.add(key)
+                        fresh.append(candidate)
+                candidates = fresh
             if not candidates:
                 self.logger.warning("所有下载引擎均未解析到 PDF 地址，跳过: %s", paper.title)
                 continue
@@ -320,7 +332,9 @@ class PaperDownloader:
                     break
 
             # 尝试 arXiv 专用下载器回退
-            if not paper.pdf_path and paper.arxiv_id:
+            if (not paper.pdf_path and paper.arxiv_id and
+                    (self.attempted_pdf_urls is None or not any(
+                        f"arxiv.org/pdf/{paper.arxiv_id}" in url for url in self.attempted_pdf_urls))):
                 try:
                     arxiv_dl = ArxivPDFDownloader(self._config)
                     pdf_path = arxiv_dl.download(paper.arxiv_id, save_path=output_dir)
@@ -342,6 +356,8 @@ class PaperDownloader:
             )
 
         if succeeded == 0 and len(papers_list) > 0:
+            if any("ssl" in str(getattr(task, "error_message", "")).lower() for task in tasks):
+                raise DownloadError("SSL certificate verification failed", attempt_count=0)
             raise DownloadError("所有论文下载均失败", attempt_count=0)
 
         return papers_list

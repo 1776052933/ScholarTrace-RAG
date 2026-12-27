@@ -60,6 +60,43 @@ class MilvusVectorStore:
                 raise ConnectionError(f"cannot connect to Milvus at {uri}") from exc
         self.client = client
 
+    def preflight_ingestion(self, *, model_name: str | None = None, normalized: bool = True,
+                            fingerprint: str | None = None, dimension: int | None = None) -> bool:
+        """Compare index metadata without loading a collection or creating one."""
+        if not self.client.has_collection(self.collection_name):
+            return False
+        raw = self.client.describe_collection(self.collection_name).get("description")
+        try:
+            signature = json.loads(raw)
+        except (TypeError, ValueError) as exc:
+            raise self._incompatible("缺少有效的索引签名") from exc
+        if not isinstance(signature, dict) or signature.get("schema") != INDEX_SCHEMA_VERSION:
+            raise self._incompatible("索引结构版本不一致")
+        if signature.get("pipeline") != self.pipeline_signature:
+            raise self._incompatible("PDF 解析器或切分配置不一致")
+        stored_model = signature.get("embedding")
+        stored_dimension = signature.get("dimension")
+        if not isinstance(stored_dimension, int) or isinstance(stored_dimension, bool) or stored_dimension < 1:
+            raise self._incompatible("向量维度无效")
+        if not isinstance(stored_model, str) or not stored_model.strip():
+            raise self._incompatible("缺少 Embedding 模型签名")
+        if model_name is not None:
+            model_and_revision, _, norm = stored_model.partition("|normalized=")
+            name, _, _revision = model_and_revision.rpartition("@")
+            if name != model_name or norm != str(int(normalized)):
+                raise self._incompatible("Embedding 模型或归一化配置不一致")
+        if fingerprint is not None and fingerprint != stored_model:
+            raise self._incompatible("Embedding 模型版本不一致")
+        if dimension is not None and dimension != stored_dimension:
+            raise self._incompatible("向量维度不一致")
+        return True
+
+    def _incompatible(self, reason: str) -> IndexCompatibilityError:
+        return IndexCompatibilityError(
+            f"Milvus 集合 {self.collection_name} 的{reason}。"
+            "请恢复原配置，或将 RAG_COLLECTION_NAME 设为新集合后重新入库。"
+        )
+
     def ensure_embedding_compatible(self, fingerprint: str, dimension: int) -> None:
         if not fingerprint or not fingerprint.strip() or isinstance(dimension, bool) or dimension < 1:
             raise ValueError("fingerprint and positive dimension are required")

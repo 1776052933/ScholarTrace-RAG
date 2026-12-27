@@ -215,8 +215,8 @@ def test_discovery_graph_branches_preserve_time_filter_and_stage_outputs(citatio
     assert {"understand", "decompose", "search", "rank"} <= set(calls.nodes)
 
 
-def test_cancelled_discovery_does_not_register_or_ingest():
-    from tests.test_m1_service import Stage, Literature
+def test_cancelled_discovery_stops_before_ranking():
+    from tests.test_m1_service import Stage
 
     stopped = False
 
@@ -226,21 +226,20 @@ def test_cancelled_discovery_does_not_register_or_ingest():
             stopped = True
             return self.result
 
-    class NoWrites(Literature):
-        def register_ranked_papers(self, *args, **kwargs):
-            pytest.fail("cancelled discovery reached persistence")
+    class NoRanking(Stage):
+        def run(self, *args):
+            pytest.fail("cancelled discovery reached ranking")
 
     workflow = AutoPaperWorkflow(
         query_understanding=Stage({"query": "layers"}), query_decomposition=Stage({"sub_queries": []}),
-        search_agent=Search({"papers": []}), ranking_agent=Stage({"papers": []}),
-        literature_service=NoWrites(), enable_rag=False, enable_citation_tracking=False,
+        search_agent=Search({"papers": []}), ranking_agent=NoRanking({}), enable_citation_tracking=False,
     )
     with pytest.raises(WorkflowCancelled):
-        workflow.run("layers", download_papers=False, ingest_rag=False, should_cancel=lambda: stopped)
+        workflow.run("layers", should_cancel=lambda: stopped)
 
 
 def test_discovery_runs_real_search_subgraph_with_checkpoint(tmp_path):
-    from tests.test_m1_service import Stage, Literature
+    from tests.test_m1_service import Stage
     from tests.test_m5_workflow import _Planner, _Searcher, _Evaluator, _Reflector
     from app.research.search.config import SearchAgentConfig
     from app.research.search.pipeline import SearchAgent
@@ -251,10 +250,10 @@ def test_discovery_runs_real_search_subgraph_with_checkpoint(tmp_path):
     workflow = AutoPaperWorkflow(
         query_understanding=Stage({"query": "graph rag"}),
         query_decomposition=Stage({"original_query": "graph rag", "sub_queries": [{"query": "graph rag"}]}),
-        search_agent=agent, ranking_agent=Stage({"papers": []}), literature_service=Literature(),
-        enable_rag=False, enable_citation_tracking=False, chroma_directory=str(tmp_path / "chroma"),
+        search_agent=agent, ranking_agent=Stage({"papers": []}), enable_citation_tracking=False,
+        checkpoint_path=tmp_path / "search_graph.sqlite3",
     )
-    result = workflow.run("graph rag", download_papers=False, ingest_rag=False)
+    result = workflow.run("graph rag")
     search = result["stages"]["search_agent"]["result"]
     assert search["rounds_completed"] == 1 and search["graph_thread_id"]
     assert (tmp_path / "search_graph.sqlite3").is_file()

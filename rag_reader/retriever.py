@@ -5,9 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Iterable, List, Mapping, Optional
 
 from .embedding import EmbeddingModel, embedding_fingerprint
+from .evidence_selection import select_ranked_evidence
 from .schema import DocumentChunk
 from .vector_store import VectorStore
-from .provenance import answer_candidates, needs_paper_body, source_role
+from .provenance import answer_candidates, comparison_candidates, needs_paper_body, source_role
 
 
 class PaperRetriever:
@@ -18,13 +19,19 @@ class PaperRetriever:
         *,
         default_top_k: int = 5,
         retrieval_mode: str = "dense",
-        candidate_k: int = 20,
+        candidate_k: int = 50,
+        search_depth: int | None = None,
+        single_paper_limits: tuple[int, int] | None = None,
+        quick_comparison: bool = False,
         reranker: Any = None,
     ) -> None:
         if isinstance(default_top_k, bool) or not isinstance(default_top_k, int) or default_top_k <= 0:
             raise ValueError("default_top_k must be a positive integer")
         if isinstance(candidate_k, bool) or not isinstance(candidate_k, int) or candidate_k <= 0:
             raise ValueError("candidate_k must be a positive integer")
+        if search_depth is not None and (isinstance(search_depth, bool) or
+                                         not isinstance(search_depth, int) or search_depth <= 0):
+            raise ValueError("search_depth must be a positive integer")
         if retrieval_mode not in {"dense", "bm25", "hybrid"}:
             raise ValueError("invalid retrieval mode")
         self.embedding_model = embedding_model or EmbeddingModel()
@@ -32,18 +39,24 @@ class PaperRetriever:
         self.default_top_k = default_top_k
         self.retrieval_mode = retrieval_mode
         self.candidate_k = candidate_k
+        self.search_depth = search_depth if search_depth is not None else candidate_k * 2
+        self.single_paper_limits = single_paper_limits
         self.reranker = reranker
+        self.quick_comparison = quick_comparison
 
     def _search(
         self, question: str, vector: list[float] | None, *, top_k: int,
-        paper_id: str | None = None, paper_ids: list[str] | None = None,
+        paper_id: str | None = None, paper_ids: list[str] | None = None, single_paper: bool = False,
     ) -> list[dict[str, Any]]:
-        candidate_limit = max(top_k, self.candidate_k) if self.reranker else top_k
+        search_depth, candidate_k = self.search_depth, self.candidate_k
+        if single_paper and self.single_paper_limits is not None:
+            search_depth, candidate_k = self.single_paper_limits
+        candidate_limit = max(top_k, candidate_k) if self.reranker else top_k
         if getattr(self.vector_store, "supports_hybrid", False):
             return self.vector_store.search(
                 vector, top_k=candidate_limit, paper_id=paper_id,
                 paper_ids=paper_ids, query_text=question,
-                mode=self.retrieval_mode, candidate_k=max(candidate_limit, self.candidate_k),
+                mode=self.retrieval_mode, candidate_k=max(candidate_limit, search_depth),
             )
         if paper_ids is not None:
             merged = []
@@ -67,21 +80,29 @@ class PaperRetriever:
         paper_id: str | None = None, paper_ids: list[str] | None = None,
     ) -> list[DocumentChunk]:
         vector = self._query_vector(question)
-        results = self._search(question, vector, top_k=limit, paper_id=paper_id, paper_ids=paper_ids)
-        results = self._body_candidates(question, results, paper_id=paper_id, top_k=limit)
+        single_paper = paper_id is not None
+        results = self._search(question, vector, top_k=limit, paper_id=paper_id, paper_ids=paper_ids,
+                               single_paper=single_paper)
+        results = self._body_candidates(question, results, paper_id=paper_id, top_k=limit,
+                                        single_paper=single_paper)
         if self.reranker is not None:
-            results = self.reranker.rerank(question, results, top_k=limit)
+            if single_paper and results:
+                ranked = self.reranker.rerank(question, results, top_k=len(results))
+                results = select_ranked_evidence(question, ranked, limit)
+            else:
+                results = self.reranker.rerank(question, results, top_k=limit)
         return _chunks(results[:limit], fallback_paper_id=paper_id)
 
     def _body_candidates(self, question: str, results: list[dict[str, Any]], *,
-                         paper_id: str | None, top_k: int) -> list[dict[str, Any]]:
+                         paper_id: str | None, top_k: int, single_paper: bool = False) -> list[dict[str, Any]]:
         accepted = answer_candidates(question, results)
         if (paper_id is None or not needs_paper_body(question) or len(accepted) >= 2):
             return accepted
         # Older PDF indexes may rank many bibliography entries above the paper's
         # own abstract. One bounded paper-scoped search recovers body evidence.
         focus = "What is the main research task and contribution of this paper?"
-        extra = self._search(focus, self._query_vector(focus), top_k=max(top_k, 5), paper_id=paper_id)
+        extra = self._search(focus, self._query_vector(focus), top_k=max(top_k, 5), paper_id=paper_id,
+                             single_paper=single_paper)
         seen = {row.get("chunk_id") for row in accepted}
         for row in answer_candidates(question, extra):
             if row.get("chunk_id") not in seen:
@@ -112,19 +133,27 @@ class PaperRetriever:
         if isinstance(max_workers, bool) or not isinstance(max_workers, int) or max_workers < 1:
             raise ValueError("max_workers must be a positive integer")
         vector = self._query_vector(question)
+        # Balanced first pass requests at most three passages per paper. The graph
+        # requests more on expansion, restoring the wider budget for missing papers.
+        compact = self.quick_comparison and limit <= 3
         if len(ids) == 1 or not getattr(self.vector_store, "supports_hybrid", False):
-            batches = [self._search(question, vector, top_k=limit, paper_id=paper_id) for paper_id in ids]
+            batches = [self._search(question, vector, top_k=limit, paper_id=paper_id,
+                                    single_paper=compact) for paper_id in ids]
         else:
             with ThreadPoolExecutor(max_workers=min(max_workers, len(ids)),
                                     thread_name_prefix="paper-evidence") as executor:
                 futures = [executor.submit(self._search, question, vector, top_k=limit,
-                                           paper_id=paper_id) for paper_id in ids]
+                                           paper_id=paper_id, single_paper=compact) for paper_id in ids]
                 batches = [future.result() for future in futures]
         output = {}
         for paper_id, results in zip(ids, batches):
-            results = self._body_candidates(question, results, paper_id=paper_id, top_k=limit)
+            results = self._body_candidates(question, results, paper_id=paper_id, top_k=limit,
+                                            single_paper=compact)
             if self.reranker is not None:
-                results = self.reranker.rerank(question, results, top_k=limit)
+                results = self.reranker.rerank(question, results,
+                                               top_k=max(limit, len(results)) if self.quick_comparison else limit)
+            if self.quick_comparison:
+                results = comparison_candidates(question, results, limit)
             chunks = _chunks(results[:limit], fallback_paper_id=paper_id)
             if any(chunk.paper_id != paper_id for chunk in chunks):
                 raise ValueError("retriever returned evidence outside the selected paper scope")

@@ -77,11 +77,6 @@ def ranked_papers(result: dict[str, Any]) -> list[dict[str, Any]]:
     )
     papers = ranking.get("papers", []) or []
     scores = ranking.get("scores", {}) or {}
-    evaluated_ids = {
-        str(point.get("paper_id") or "")
-        for point in ranking.get("graph_points", []) or []
-        if isinstance(point, dict) and point.get("llm_evaluated")
-    }
     enriched = []
     for paper in papers:
         if not isinstance(paper, dict):
@@ -91,7 +86,6 @@ def ranked_papers(result: dict[str, Any]) -> list[dict[str, Any]]:
         enriched.append({
             **paper,
             **(score if isinstance(score, dict) else {}),
-            "llm_evaluated": paper_id in evaluated_ids,
         })
     return enriched
 
@@ -126,52 +120,58 @@ def result_json_bytes(result: dict[str, Any]) -> bytes:
     return json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8")
 
 
+def paper_score_display(paper: dict[str, Any]) -> tuple[str, str]:
+    score = paper.get("final_score")
+    if score is None:
+        return "", "未分级"
+    points = round(float(score) * 100, 1)
+    if points >= 65:
+        relevance = "高度相关"
+    elif points >= 45:
+        relevance = "较相关"
+    else:
+        relevance = "相关度较低"
+    return f"{points:.1f}", relevance
+
+
 def papers_csv_bytes(papers: Iterable[dict[str, Any]]) -> bytes:
     buffer = StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow([
-        "精排排名",
+        "排名",
         "综合得分",
         "相关等级",
-        "DeepSeek二阶段评价",
         "标题",
         "作者",
-        "摘要",
         "年份",
         "期刊或会议",
         "引用数",
-        "主要来源",
-        "全部来源",
         "DOI",
         "arXiv ID",
         "论文链接",
         "PDF 链接",
-        "命中查询",
     ])
     for index, paper in enumerate(papers, start=1):
+        score, relevance = paper_score_display(paper)
         writer.writerow([
             index,
-            paper.get("final_score", ""),
-            _relevance_label(paper.get("relevance_level")),
-            "是" if paper.get("llm_evaluated") else "否",
+            score,
+            relevance,
             paper.get("title", ""),
             "; ".join(_author_name(author) for author in paper.get("authors", []) or []),
-            paper.get("abstract", ""),
             paper.get("year", ""),
             paper.get("venue", ""),
             paper.get("citation_count", ""),
-            paper.get("source", ""),
-            "; ".join(str(source) for source in paper.get("sources", []) or []),
             paper.get("doi", ""),
             paper.get("arxiv_id", ""),
             paper.get("url", ""),
             paper.get("pdf_url", ""),
-            "; ".join(str(query) for query in paper.get("matched_queries", []) or []),
         ])
     return ("\ufeff" + buffer.getvalue()).encode("utf-8")
 
 
 def markdown_report(result: dict[str, Any]) -> str:
+    candidates = ranked_papers(result)
     papers = selected_papers(result)
     outputs = rag_outputs(result)
     status = {
@@ -187,24 +187,24 @@ def markdown_report(result: dict[str, Any]) -> str:
         if isinstance(item, dict) and item.get("success") is False
     ]
     lines = [
-        "# ScholarTrace RAG 科研分析报告",
+        "# ScholarTrace RAG 检索报告",
         "",
         f"- 研究主题：{result.get('query', '')}",
         f"- 运行状态：{status}",
         f"- 总耗时：{_duration(result.get('elapsed_seconds', 0))}",
-        f"- 入选论文：{len(papers)} 篇",
+        f"- 候选论文：{len(candidates)} 篇",
         "",
-        "## Top 论文",
+        "## 候选论文列表",
         "",
-        "| 原始排名 | 论文 | 年份 | 引用数 |",
+        "| 排名 | 论文 | 年份 | 引用数 |",
         "| --- | --- | ---: | ---: |",
     ]
-    for index, paper in enumerate(papers, start=1):
+    for index, paper in enumerate(candidates, start=1):
         title = _escape_table(paper.get("title") or "未命名论文")
         url = paper.get("url") or ""
         linked_title = f"[{title}]({url})" if url else title
         lines.append(
-            f"| {paper.get('original_rank', index)} | {linked_title} | {paper.get('year') or '-'} | "
+            f"| {index} | {linked_title} | {paper.get('year') or '-'} | "
             f"{paper.get('citation_count') or 0} |"
         )
 
@@ -215,13 +215,9 @@ def markdown_report(result: dict[str, Any]) -> str:
             "",
             f"## {index}. {paper.get('title') or '未命名论文'}",
             "",
-            f"**原始精排：** 第 {paper.get('original_rank', index)} 名",
-            "",
             f"**作者：** {', '.join(paper.get('authors', []) or []) or '未知'}",
             "",
-            f"**来源：** {paper.get('venue') or '未知'}",
-            "",
-            "### 原始摘要",
+            "### 摘要",
             "",
             str(paper.get("abstract") or "暂无摘要"),
         ])
@@ -282,14 +278,6 @@ def _author_name(value: Any) -> str:
     if isinstance(value, dict):
         return str(value.get("name") or "")
     return str(value)
-
-
-def _relevance_label(value: Any) -> str:
-    return {
-        "highly_relevant": "高度相关",
-        "relevant": "相关",
-        "partially_relevant": "部分相关",
-    }.get(str(value or ""), str(value or ""))
 
 
 def _append_answer(lines: list[str], answer: dict[str, Any], *, heading: str) -> None:

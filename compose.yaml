@@ -101,7 +101,11 @@ services:
       RAG_COLLECTION_NAME: ${RAG_COLLECTION_NAME:-paper_chunks_m3}
       MILVUS_URI: http://milvus:19530
       RAG_RETRIEVAL_MODE: ${RAG_RETRIEVAL_MODE:-hybrid}
-      RAG_CANDIDATE_K: ${RAG_CANDIDATE_K:-20}
+      RAG_CANDIDATE_K: ${RAG_CANDIDATE_K:-}
+      RAG_SEARCH_DEPTH: ${RAG_SEARCH_DEPTH:-}
+      RAG_SINGLE_PAPER_CANDIDATE_K: ${RAG_SINGLE_PAPER_CANDIDATE_K:-}
+      RAG_SINGLE_PAPER_SEARCH_DEPTH: ${RAG_SINGLE_PAPER_SEARCH_DEPTH:-}
+      RAG_SINGLE_PAPER_SUPPLEMENT_ENABLED: ${RAG_SINGLE_PAPER_SUPPLEMENT_ENABLED:-false}
       RAG_RERANKER_ENABLED: ${RAG_RERANKER_ENABLED:-true}
       RAG_PDF_PARSER_BACKEND: ${RAG_PDF_PARSER_BACKEND:-docling}
       RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-BAAI/bge-m3}
@@ -114,8 +118,18 @@ services:
       OMP_NUM_THREADS: ${MODEL_CPU_THREADS:-4}
       TOKENIZERS_PARALLELISM: "false"
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      SINGLE_PAPER_DEEPSEEK_API_KEY: ${SINGLE_PAPER_DEEPSEEK_API_KEY:-}
+      LOCAL_QWEN_API_KEY: ${LOCAL_QWEN_API_KEY:-}
+      LOCAL_QWEN_BASE_URL: ${SCHOLARTRACE_QWEN_DOCKER_URL:-http://host.docker.internal:18510/v1}
+      SCHOLARTRACE_LOCAL_MODELS_DIR: ${SCHOLARTRACE_LOCAL_MODELS_DIR:-./data/models}
+      RESEARCH_LOCAL_MODEL_ROOT: /app/research-models
+      RAG_ANSWER_MODELS_JSON: ${RAG_ANSWER_MODELS_JSON:-}
+      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,host.docker.internal,mysql,milvus,redis}
       SERPAPI_API_KEY: ${SERPAPI_API_KEY:-}
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
+      PUBMED_API_KEY: ${PUBMED_API_KEY:-}
+      PUBMED_EMAIL: ${PUBMED_EMAIL:-}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       DEEPSEEK_TIMEOUT: ${DEEPSEEK_TIMEOUT:-90}
@@ -138,6 +152,7 @@ services:
       - ${SCHOLARTRACE_DATA_DIR:-./data/m2}:/app/data/m2
       - ${SCHOLARTRACE_MODEL_CACHE:-./data/model-cache}:/app/model-cache
       - ${SCHOLARTRACE_MODELS_DIR:-./data/models}:/app/models:ro
+      - ${SCHOLARTRACE_LOCAL_MODELS_DIR:-./data/models}:/app/research-models:ro
     ports:
       - "127.0.0.1:${SCHOLARTRACE_API_PORT:-8000}:8000"
     depends_on:
@@ -168,7 +183,7 @@ services:
     <<: *application
     environment:
       <<: *runtime_environment
-      DEEPSEEK_API_KEY: ""
+      RAG_ANSWER_MODELS_JSON: ""
     volumes: *runtime_volumes
     depends_on:
       api:

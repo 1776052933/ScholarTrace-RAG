@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy.dialects.mysql import DATETIME
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.papers.models import Base
@@ -34,6 +35,16 @@ class ResearchJobModel(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     __table_args__ = (Index("ix_research_jobs_created_at", "created_at"),)
+
+
+class PaperReadingGuideModel(Base):
+    __tablename__ = "paper_reading_guides"
+
+    paper_id: Mapped[str] = mapped_column(String(255), ForeignKey("papers.paper_id", ondelete="CASCADE"), primary_key=True)
+    model: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    knowledge: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class QuestionAnswerModel(Base):
@@ -68,6 +79,8 @@ class ConversationModel(Base):
     active_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utc_now, index=True)
+    last_question_at: Mapped[datetime | None] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql"))
+    auto_title_pending: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class ConversationTurnModel(Base):

@@ -60,7 +60,7 @@ def main() -> None:
                                                status="AVAILABLE", file_type="pdf"))
             session.add(ResearchJobModel(
                 job_id=source_id, job_type="research", query="M4 offline acceptance",
-                options={"query": "M4 offline acceptance", "download_papers": False},
+                options={"query": "M4 offline acceptance"},
                 status="completed", stage="ranking_agent", progress=100,
                 logs=[], retryable=False,
                 result={"stages": {

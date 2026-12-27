@@ -1,0 +1,353 @@
+[
+  {
+    "id": "litsearch_0418",
+    "query": "Is there commonsense reasoning dataset which generates diverse sentences to describe the relation between concepts?",
+    "gold": [
+      "DimonGen: Diversified Generative Commonsense Reasoning for Explaining Concept Relationships"
+    ]
+  },
+  {
+    "id": "litsearch_0336",
+    "query": "Where can I find a database of good prompts to use for prompting language models for in-context learning?",
+    "gold": [
+      "OpenPrompt: An Open-source Framework for Prompt-learning"
+    ]
+  },
+  {
+    "id": "litsearch_0582",
+    "query": "Which paper first study POMDP with enhanced feedback on observations?",
+    "gold": [
+      "Sample-Efficient Learning of POMDPs with Multiple Observations In Hindsight"
+    ]
+  },
+  {
+    "id": "litsearch_0086",
+    "query": "Where can I find guidelines on standard practices for probing machine learning models to discern what information the models have captured without training them on a new task?",
+    "gold": [
+      "Does My Representation Capture X? Probe-Ably"
+    ]
+  },
+  {
+    "id": "litsearch_0548",
+    "query": "What paper first proposed a robust perceptual similarity metric with certificates?",
+    "gold": [
+      "LIPSIM: A PROVABLY ROBUST PERCEPTUAL SIMILARITY METRIC"
+    ]
+  },
+  {
+    "id": "litsearch_0518",
+    "query": "Is there a paper illustrating that pre-trained transformers from LLMs can be used to encode visual information in a wide range of scenarios?",
+    "gold": [
+      "FROZEN TRANSFORMERS IN LANGUAGE MODELS ARE EFFECTIVE VISUAL ENCODER LAYERS"
+    ]
+  },
+  {
+    "id": "litsearch_0358",
+    "query": "How to better attract readers to news articles by generating personalized headlines?",
+    "gold": [
+      "Generating User-Engaging News Headlines"
+    ]
+  },
+  {
+    "id": "litsearch_0509",
+    "query": "Are there any papers that study whether you can identify if a LLM has been instructed to hide some information?",
+    "gold": [
+      "HOW TO CATCH AN AI LIAR: LIE DETECTION IN BLACK-BOX LLMS BY ASKING UNRELATED QUESTIONS"
+    ]
+  },
+  {
+    "id": "litsearch_0163",
+    "query": "Could you recommend research that explores how the loss of spatial information impacts the effectiveness of global features in visual tasks?",
+    "gold": [
+      "ReCLIP: A Strong Zero-Shot Baseline for Referring Expression Comprehension"
+    ]
+  },
+  {
+    "id": "litsearch_0295",
+    "query": "What approaches have been suggested to lower the computational demands of basic attention mechanisms in transformers, and is there a study that explores a memory-saving technique through selective key-value pairing for each query?",
+    "gold": [
+      "Memory-efficient Transformers via Top-k Attention"
+    ]
+  },
+  {
+    "id": "litsearch_0507",
+    "query": "Can we learn to represent an image with arbitary numbers of tokens?",
+    "gold": [
+      "SparseFormer: Sparse Visual Recognition via Limited Latent Tokens"
+    ]
+  },
+  {
+    "id": "litsearch_0050",
+    "query": "I'm looking into morphological embedding algorithms that build upon the word2vec model by utilizing character n-grams. Which papers should I read to learn more about this approach?",
+    "gold": [
+      "Enriching Word Vectors with Subword Information"
+    ]
+  },
+  {
+    "id": "litsearch_0362",
+    "query": "Is there a Chinese hate speech paper that constructs an insulting lexicon while building the dataset?",
+    "gold": [
+      "Facilitating Fine-grained Detection of Chinese Toxic Language: Hierarchical Taxonomy, Resources, and Benchmarks"
+    ]
+  },
+  {
+    "id": "litsearch_0481",
+    "query": "Which paper proposed dictionary-based Bayesian inference to improve the performance of image text matching model?",
+    "gold": [
+      "Vision Meets Definitions: Unsupervised Visual Word Sense Disambiguation Incorporating Gloss Information"
+    ]
+  },
+  {
+    "id": "litsearch_0239",
+    "query": "Could you suggest research that investigates how hierarchical structures within transformers enhance task-oriented dialogue systems?",
+    "gold": [
+      "Hierarchical Transformer for Task Oriented Dialog Systems"
+    ]
+  },
+  {
+    "id": "litsearch_0377",
+    "query": "Is there a paper that uses evolutionary algorithms and neural MT metrics to produce translations?",
+    "gold": [
+      "Breeding Machine Translations: Evolutionary approach to survive and thrive in the world of automated evaluation"
+    ]
+  },
+  {
+    "id": "litsearch_0011",
+    "query": "Can you point me to studies discussing methods for evaluating text generation models on various dimensions? I'm particularly interested in models like T5 and FLAN-T5, and how to assess their performance on summary-level and turn-level tasks.",
+    "gold": [
+      "Towards a Unified Multi-Dimensional Evaluator for Text Generation"
+    ]
+  },
+  {
+    "id": "litsearch_0087",
+    "query": "Where can I find information on self-attentive parsers that have been trained in a few-shot learning setting, including their official code and hyperparameters?",
+    "gold": [
+      "Constituency Parsing with a Self-Attentive Encoder"
+    ]
+  },
+  {
+    "id": "acl-02",
+    "query": "EMNLP Findings 2024 retrieval grounded multi-hop reasoning sparse mixture of experts",
+    "gold": [
+      "Open-RAG: Enhanced Retrieval-Augmented Reasoning with Open-Source Large Language Models"
+    ]
+  },
+  {
+    "id": "litsearch_0438",
+    "query": "Which paper combines the advantages of different frameworks for grammar error correction (GEC) and achieves good performance?",
+    "gold": [
+      "TemplateGEC: Improving Grammatical Error Correction with Detection Template"
+    ]
+  },
+  {
+    "id": "pub-04",
+    "query": "systematic review test accuracy image analysis artificial intelligence breast cancer screening retrospective BMJ",
+    "gold": [
+      "Use of artificial intelligence for image analysis in breast cancer screening programmes: systematic review of test accuracy"
+    ]
+  },
+  {
+    "id": "litsearch_0359",
+    "query": "How to faithfully and explicitly measure the helpfulness of human explanations to language models during finetuning and inference?",
+    "gold": [
+      "Are Human Explanations Always Helpful? Towards Objective Evaluation of Human Natural Language Explanations"
+    ]
+  },
+  {
+    "id": "litsearch_0010",
+    "query": "Can you point me to a work that uses diagnostic tools to detect depression from online posts, and investigates strategies that address common temporal and topical artifacts that plague these models?",
+    "gold": [
+      "Do Models of Mental Health Based on Social Media Data Generalize?"
+    ]
+  },
+  {
+    "id": "acl-03",
+    "query": "EACL 2024 framework reference free automatic metrics for RAG faithfulness",
+    "gold": [
+      "RAGAs: Automated Evaluation of Retrieval Augmented Generation"
+    ]
+  },
+  {
+    "id": "litsearch_0344",
+    "query": "Which work introduces sparse attention modules and evaluate specifically on summarization?",
+    "gold": [
+      "Efficient Attentions for Long Document Summarization"
+    ]
+  },
+  {
+    "id": "litsearch_0129",
+    "query": "Could you recommend a study that investigates employing graph neural networks to produce replies within multi-party conversational contexts?",
+    "gold": [
+      "HETERMPC: A Heterogeneous Graph Neural Network for Response Generation in Multi-Party Conversations"
+    ]
+  },
+  {
+    "id": "litsearch_0217",
+    "query": "Could you suggest research that examines how well structured pruning techniques perform in developing both small and precise models in natural language processing?",
+    "gold": [
+      "Structured Pruning Learns Compact and Accurate Models"
+    ]
+  },
+  {
+    "id": "litsearch_0579",
+    "query": "Which paper first proved that wide-enough transformer architectures trained with gradient methods on enough data would learn to solve relational reasoning tasks?",
+    "gold": [
+      "When can transformers reason with abstract symbols?"
+    ]
+  },
+  {
+    "id": "litsearch_0318",
+    "query": "What research has been conducted on creating neural network frameworks for parsing text into SQL?",
+    "gold": [
+      "ShadowGNN: Graph Projection Neural Network for Text-to-SQL Parser"
+    ]
+  },
+  {
+    "id": "litsearch_0312",
+    "query": "What research exists on employing generative models with latent variable to capture semantic dependencies in conversational systems?",
+    "gold": [
+      "GTM: A Generative Triple-Wise Model for Conversational Question Generation"
+    ]
+  },
+  {
+    "id": "litsearch_0135",
+    "query": "Could you recommend a study that investigates how a subset with clean, annotated datasets improve denoising methods?",
+    "gold": [
+      "Semi-Supervised Data Programming with Subset Selection"
+    ]
+  },
+  {
+    "id": "litsearch_0370",
+    "query": "Is there a paper that applies large language models to visual Raven’s Progressive Matrices?",
+    "gold": [
+      "In-Context Analogical Reasoning with Pre-Trained Language Models"
+    ]
+  },
+  {
+    "id": "pub-02",
+    "query": "Inception neural networks dermatologist level melanoma skin lesion image classification",
+    "gold": [
+      "Dermatologist-level classification of skin cancer with deep neural networks"
+    ]
+  },
+  {
+    "id": "acl-01",
+    "query": "ACL 2024 word level hallucination annotation corpus for retrieval grounded answers",
+    "gold": [
+      "RAGTruth: A Hallucination Corpus for Developing Trustworthy Retrieval-Augmented Language Models"
+    ]
+  },
+  {
+    "id": "litsearch_0147",
+    "query": "Could you recommend research articles that explore the application of contrastive learning methods to improve sentence embedding efficacy in natural language processing?",
+    "gold": [
+      "ConSERT: A Contrastive Framework for Self-Supervised Sentence Representation Transfer"
+    ]
+  },
+  {
+    "id": "iclr-01",
+    "query": "ICLR 2024 adaptive retrieval reflection tokens factual long-form answers",
+    "gold": [
+      "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection"
+    ]
+  },
+  {
+    "id": "litsearch_0208",
+    "query": "Could you suggest research that concentrates on pinpointing sentence components that carry hateful expressions, potentially aiding in sentence-level standardization for content moderation?",
+    "gold": [
+      "SemEval-2021 Task 5: Toxic Spans Detection"
+    ]
+  },
+  {
+    "id": "pub-01",
+    "query": "deep learning diabetic retinopathy EyePACS Messidor retinal photographs validation",
+    "gold": [
+      "Development and Validation of a Deep Learning Algorithm for Detection of Diabetic Retinopathy in Retinal Fundus Photographs"
+    ]
+  },
+  {
+    "id": "litsearch_0556",
+    "query": "What paper mitigates the vocabulary size limitation when pretraining multilingual masked language models using a contrastive loss?",
+    "gold": [
+      "Headless Language Models: Learning without Predicting with Contrastive Weight Tying"
+    ]
+  },
+  {
+    "id": "litsearch_0080",
+    "query": "Where can I find a corpus of CCG annotations for natural language processing tasks, and what notable work has leveraged this corpus specifically in the domain of supertagging?",
+    "gold": [
+      "CCGbank: A Corpus of CCG Derivations and Dependency Structures Extracted from the Penn Treebank",
+      "Supertagging with LSTMs"
+    ]
+  },
+  {
+    "id": "litsearch_0128",
+    "query": "Could you recommend a study that initializes embeddings in multilingual transformer for subwords common with original vocabulary with original embeddings?",
+    "gold": [
+      "Lifting the Curse of Multilinguality by Pre-training Modular Transformers"
+    ]
+  },
+  {
+    "id": "iclr-02",
+    "query": "ICLR 2024 shifted sparse attention Llama long context LoRA fine tuning",
+    "gold": [
+      "LongLoRA: Efficient Fine-Tuning of Long-Context Large Language Models"
+    ]
+  },
+  {
+    "id": "litsearch_0242",
+    "query": "Could you suggest research that investigates how undetectable backdoor attacks are in NLP models?",
+    "gold": [
+      "Rethinking Stealthiness of Backdoor Attack against NLP Models"
+    ]
+  },
+  {
+    "id": "litsearch_0231",
+    "query": "Could you suggest research that investigates applying combinatorial optimization techniques in unsupervised entity matching?",
+    "gold": [
+      "From Alignment to Assignment: Frustratingly Simple Unsupervised Entity Alignment"
+    ]
+  },
+  {
+    "id": "litsearch_0453",
+    "query": "Which paper first found that multilingual models can inference cross-lingual supervision in MLM training by themself?",
+    "gold": [
+      "On-the-fly Cross-lingual Masking for Multilingual Pre-training"
+    ]
+  },
+  {
+    "id": "iclr-03",
+    "query": "ICLR 2023 interleaved reasoning and tool actions language models Wikipedia ALFWorld",
+    "gold": [
+      "ReAct: Synergizing Reasoning and Acting in Language Models"
+    ]
+  },
+  {
+    "id": "acl-04",
+    "query": "TACL 2024 position bias relevant evidence placed middle long context language model",
+    "gold": [
+      "Lost in the Middle: How Language Models Use Long Contexts"
+    ]
+  },
+  {
+    "id": "iclr-04",
+    "query": "ICLR 2024 assistant benchmark real world tool use web browsing 466 questions",
+    "gold": [
+      "GAIA: a benchmark for General AI Assistants"
+    ]
+  },
+  {
+    "id": "pub-03",
+    "query": "United States United Kingdom international AI mammography breast cancer screening reader evaluation",
+    "gold": [
+      "International evaluation of an AI system for breast cancer screening"
+    ]
+  },
+  {
+    "id": "litsearch_0045",
+    "query": "I'm exploring ways to enhance question answering systems through domain adaptation. Could you point me towards research that specifically focuses on synthetic data generation for this purpose?",
+    "gold": [
+      "End-to-End Synthetic Data Generation for Domain Adaptation of Question Answering Systems"
+    ]
+  }
+]

@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from typing import Any, Callable, Mapping, Sequence
+from urllib.parse import urlsplit
 
 
 DEFAULT_BASE_URL = "https://api.deepseek.com"
@@ -57,13 +58,26 @@ def chat_response(
     *,
     temperature: float | None = None,
     max_tokens: int | None = None,
+    response_options: Mapping[str, Any] | None = None,
 ) -> Any:
     """Send one nonstreaming request without changing domain-specific validation."""
     options: dict[str, Any] = {"model": model, "messages": messages, "timeout": timeout}
-    if temperature is not None:
+    host = urlsplit(str(getattr(client, "base_url", "") or "")).hostname
+    reasoning_openai = host == "api.openai.com" and model.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
+    fixed_kimi_sampling = host == "api.moonshot.cn" and model.startswith("kimi-k")
+    modern_token_limit = reasoning_openai or host == "api.grok.com" or (fixed_kimi_sampling and model.startswith("kimi-k3"))
+    if temperature is not None and not reasoning_openai and not fixed_kimi_sampling:
         options["temperature"] = temperature
     if max_tokens is not None:
-        options["max_tokens"] = max_tokens
+        options["max_completion_tokens" if modern_token_limit else "max_tokens"] = max_tokens
+    if reasoning_openai and model.startswith("gpt-6"):
+        options["reasoning_effort"] = "none"
+    if host == "api.deepseek.com" and model.startswith("deepseek-v4"):
+        options["extra_body"] = {"thinking": {"type": "disabled"}}
+    if fixed_kimi_sampling and model.startswith(("kimi-k2.5", "kimi-k2.6")):
+        options["extra_body"] = {"thinking": {"type": "disabled"}}
+    if response_options:
+        options.update(response_options)
     return client.chat.completions.create(**options)
 
 

@@ -20,9 +20,7 @@ def build_workflow(args: argparse.Namespace) -> AutoPaperWorkflow:
     return AutoPaperWorkflow(
         use_query_llm=not args.no_query_llm,
         max_search_rounds=args.max_search_rounds,
-        database_url=args.database_url,
-        chroma_directory=args.chroma_directory,
-        enable_rag=not args.skip_download and not args.skip_rag,
+        checkpoint_path=args.checkpoint_path,
         enable_citation_tracking=not args.skip_citation_tracking,
     )
 
@@ -36,17 +34,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         workflow = build_workflow(args)
         result = workflow.run(
             query,
-            max_papers=args.max_papers,
-            download_papers=not args.skip_download,
-            ingest_rag=not args.skip_download and not args.skip_rag,
-            papers_directory=args.papers_directory,
-            text_directory=args.text_directory,
-            download_engine=args.download_engine,
-            download_timeout=args.download_timeout,
-            retry_failed_downloads=args.retry_failed_downloads,
-            question=args.question,
-            summarize=args.summarize,
-            extract_knowledge=args.extract_knowledge,
+            publication_date_from=args.publication_date_from,
             publication_date_to=args.publication_date_to,
         )
         content = json.dumps(result, ensure_ascii=False, indent=2)
@@ -73,61 +61,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="ScholarTrace RAG 科研论文搜索、下载、精排与证据问答工作流",
+        description="ScholarTrace RAG 科研论文检索与候选排序",
     )
     parser.add_argument("query", nargs="+", help="自然语言科研查询")
-    parser.add_argument("--max-papers", type=int, default=5, help="最多下载和摄取的论文数")
     parser.add_argument(
         "--max-search-rounds",
         type=int,
         default=3,
         help="Search Agent 最大迭代轮次",
     )
-    parser.add_argument("--papers-directory", default="./papers", help="PDF 保存目录")
-    parser.add_argument(
-        "--text-directory",
-        default="./papers/text",
-        help="解析文本保存目录",
-    )
-    parser.add_argument(
-        "--chroma-directory",
-        default="./data/chroma",
-        help="Chroma 持久化目录",
-    )
-    parser.add_argument("--database-url", default=None, help="SQLAlchemy DATABASE_URL")
-    parser.add_argument(
-        "--download-engine",
-        default="academic_oa",
-        choices=[
-            "academic_oa",
-            "auto",
-            "arxiv",
-            "openalex",
-            "crossref",
-            "scholar",
-        ],
-        help="论文下载搜索来源",
-    )
-    parser.add_argument("--download-timeout", type=int, default=30, help="下载超时秒数")
-    parser.add_argument(
-        "--retry-failed-downloads",
-        action="store_true",
-        help="重试数据库中已有的失败下载任务",
-    )
-    parser.add_argument("--skip-download", action="store_true", help="只运行到论文注册阶段")
-    parser.add_argument("--skip-rag", action="store_true", help="下载 PDF 但不执行 RAG 摄取")
+    parser.add_argument("--checkpoint-path", default="./data/search_graph.sqlite3", help="检索检查点数据库")
     parser.add_argument(
         "--no-query-llm",
         action="store_true",
         help="查询理解和拆解阶段使用规则，不调用 DeepSeek",
     )
-    parser.add_argument("--summarize", action="store_true", help="为成功摄取的论文生成摘要")
-    parser.add_argument(
-        "--extract-knowledge",
-        action="store_true",
-        help="为成功摄取的论文抽取结构化科研知识",
-    )
-    parser.add_argument("--question", default=None, help="向每篇成功摄取的论文提问")
     parser.add_argument("--output", default=None, help="将完整 JSON 结果写入文件")
     parser.add_argument(
         "--log-level",
@@ -139,6 +87,11 @@ def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
         "--skip-citation-tracking",
         action="store_true",
         help="禁用两层 OpenAlex 引文追踪扩展",
+    )
+    parser.add_argument(
+        "--publication-date-from",
+        default=None,
+        help="只检索该日期及以后发表的论文，格式为 YYYY-MM-DD",
     )
     parser.add_argument(
         "--publication-date-to",

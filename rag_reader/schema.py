@@ -1,6 +1,6 @@
 """RAG Reader 的论文文档、切片、知识和回答数据契约。"""
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -70,6 +70,7 @@ class EvidenceCitation(SchemaModel):
     section: str = ""
     excerpt: str = Field(min_length=1)
     retrieval_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    claim_index: Optional[int] = Field(default=None, ge=1)
 
 class RAGAnswer(SchemaModel):
     """基于论文检索证据生成的回答。"""
@@ -79,3 +80,4 @@ class RAGAnswer(SchemaModel):
     sources: List[str] = Field(default_factory=list, description="引用的论文或切片标识")
     citations: List[EvidenceCitation] = Field(default_factory=list, description="可定位原文证据")
     confidence: float = Field(ge=0.0, le=1.0, description="回答置信度")
+    evidence_status: Optional[Literal["supported", "partial", "insufficient"]] = None

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from .errors import RAGGenerationError
 from .prompt_adapter import build_messages
 from .schema import EvidenceCitation, RAGAnswer
-from .provenance import source_role
+from .provenance import evidence_scope, source_role
 
 logger = logging.getLogger(__name__)
 
@@ -81,38 +81,55 @@ def _required_text(value: str, name: str) -> str:
     return result
 
 
-def _fit_evidence(prompt, payload, history, chunks, max_chars):
+def _fit_evidence(prompt, payload, history, chunks, max_chars, *, label_papers=False):
     """Bound the entire serialized input, including history, JSON escaping and evidence."""
     used = []
+    groups = {}
+    for chunk in chunks:
+        groups.setdefault(chunk.paper_id, []).append(chunk)
+    ids = payload.get("paper_ids") or list(groups)
+    labels = {pid: chr(65 + i) for i, pid in enumerate(ids)} if label_papers and len(ids) > 1 else {}
 
     def render():
         payload["chunks"] = [
             {"chunk_id": c.chunk_id, "paper_id": c.paper_id, "page": c.page,
+             **({"paper_label": labels[c.paper_id]} if c.paper_id in labels else {}),
              "title": str(c.metadata.get("title") or ""),
              "section": "References" if source_role(c.text, c.metadata) == "bibliography" else c.section,
-             "source_type": source_role(c.text, c.metadata), "text": c.text} for c in used
+             "source_type": source_role(c.text, c.metadata),
+             **({"evidence_scope": scope} if (scope := evidence_scope(c.section)) else {}),
+             "text": c.text} for c in used
         ]
         return build_messages(prompt, payload, history=history)
 
     if len(json.dumps(render(), ensure_ascii=False)) > max_chars:
         raise RAGGenerationError("对话上下文超过输入预算，请缩短问题或新建会话。")
-    for chunk in chunks:
-        used.append(chunk)
+    if len(groups) > 1:
+        used.extend(chunks)
+        full = render()
+        if len(json.dumps(full, ensure_ascii=False)) <= max_chars:
+            return full, used
+    # Pack the same rank from every paper before taking the next rank.
+    # If even this rank is too large, binary-search a shared cap on its text.
+    used.clear()
+    for rank in range(max(map(len, groups.values()), default=0)):
+        layer = [items[rank] for items in groups.values() if rank < len(items)]
+        used.extend(layer)
         if len(json.dumps(render(), ensure_ascii=False)) <= max_chars:
             continue
-        used.pop()
-        low, high = 0, len(chunk.text)
+        del used[-len(layer):]
+        low, high = 0, max(len(c.text) for c in layer)
         while low < high:
             mid = (low + high + 1) // 2
-            used.append(chunk.model_copy(update={"text": chunk.text[:mid]}))
+            used.extend(c.model_copy(update={"text": c.text[:mid]}) for c in layer)
             fits = len(json.dumps(render(), ensure_ascii=False)) <= max_chars
-            used.pop()
+            del used[-len(layer):]
             if fits:
                 low = mid
             else:
                 high = mid - 1
         if low >= 80:
-            used.append(chunk.model_copy(update={"text": chunk.text[:low]}))
+            used.extend(c.model_copy(update={"text": c.text[:low]}) for c in layer)
         break
     # Dropping all evidence for one paper must never silently turn a comparison into a single-paper answer.
     if {c.paper_id for c in used} != {c.paper_id for c in chunks}:

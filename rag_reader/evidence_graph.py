@@ -11,6 +11,25 @@ from rag_reader.schema import DocumentChunk
 from rag_reader.langchain_retriever import ScopedPaperRetriever, to_chunk
 
 
+def supplemental_passages(retriever, paper_id, query, initial, *, top_k, config=None):
+    """Return up to three new passages without reordering the original evidence."""
+    seen_ids = {part.chunk_id for part in initial}
+    seen_text = {" ".join(part.text.split()) for part in initial}
+    scoped = ScopedPaperRetriever(backend=retriever, paper_ids=(paper_id,), top_k=top_k + 3)
+    extra = []
+    for doc in scoped.invoke(query, config=config):
+        chunk = to_chunk(doc)
+        text = " ".join(chunk.text.split())
+        if chunk.chunk_id in seen_ids or text in seen_text:
+            continue
+        extra.append(chunk)
+        seen_ids.add(chunk.chunk_id)
+        seen_text.add(text)
+        if len(extra) == 3:
+            break
+    return extra
+
+
 class EvidenceState(TypedDict, total=False):
     paper_ids: list[str]
     question: str
@@ -31,7 +50,8 @@ class EvidenceGraph:
     """
 
     def __init__(self, retriever: Any, *, top_k: int = 5,
-                 strategy: str | None = None, max_chunks: int | None = None) -> None:
+                 strategy: str | None = None, max_chunks: int | None = None,
+                 max_expansions: int | None = None) -> None:
         self.retriever = retriever
         self.top_k = top_k
         self.strategy = strategy or os.getenv("RAG_EVIDENCE_STRATEGY", "coverage")
@@ -41,7 +61,8 @@ class EvidenceGraph:
                               os.getenv("RAG_EVIDENCE_MAX_CHUNKS", "10"))
         if self.max_chunks < 2:
             raise ValueError("RAG_EVIDENCE_MAX_CHUNKS must be at least 2")
-        self.max_expansions = min(2, max(0, int(os.getenv("RAG_EVIDENCE_MAX_EXPANSIONS", "1"))))
+        configured = int(os.getenv("RAG_EVIDENCE_MAX_EXPANSIONS", "1")) if max_expansions is None else max_expansions
+        self.max_expansions = min(2, max(0, configured))
         graph = StateGraph(EvidenceState)
         for name, action in (
             ("retrieve", self._retrieve), ("assess", self._assess),
@@ -128,7 +149,11 @@ class EvidenceGraph:
         chunks = [DocumentChunk.model_validate(item) for item in state["chunks"]]
         seen = {chunk.chunk_id for chunk in chunks}
         limit = min(8, max(2, state["top_k"] + 2 * (state["rounds"] + 1)))
-        per_paper_chunks = self._retrieve_each(state["missing_ids"], state["question"], limit)
+        if len(state["paper_ids"]) == 1:
+            paper_id = state["paper_ids"][0]
+            per_paper_chunks = {paper_id: self._retrieve_chunks([paper_id], state["question"], limit)}
+        else:
+            per_paper_chunks = self._retrieve_each(state["missing_ids"], state["question"], limit)
         for paper_id in state["missing_ids"]:
             needed = 2 - sum(chunk.paper_id == paper_id for chunk in chunks)
             for chunk in per_paper_chunks[paper_id]:

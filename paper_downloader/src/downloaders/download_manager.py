@@ -310,6 +310,7 @@ class DownloadManager:
             task.status = DownloadStatus.RUNNING
 
         last_error = ""
+        tls_failed = False
         downloader = self._downloader
         owns_downloader = downloader is None
         if downloader is None:
@@ -364,6 +365,7 @@ class DownloadManager:
                         last_error = f"候选源未返回有效 PDF: {candidate_url}"
                     except Exception as exc:
                         last_error = str(exc)
+                        tls_failed |= "ssl" in last_error.lower() or "certificate" in last_error.lower()
                         self.logger.error(
                             "[%s] 候选源异常 (attempt %d): %s",
                             task.title[:40], attempt, exc,
@@ -381,7 +383,7 @@ class DownloadManager:
         # 所有重试均失败
         with self._lock:
             task.status = DownloadStatus.FAILED
-            task.error_message = last_error
+            task.error_message = "SSL verification failed" if tls_failed else last_error
             self._failed_count += 1
         self.logger.error("[%s] 下载失败: %s", task.title[:40], last_error)
         if self._progress_callback:

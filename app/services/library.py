@@ -97,7 +97,8 @@ class PaperLibraryService:
 
     def register_upload(self, temporary: Path, digest: str, title: str,
                         collection_id: str | None = None,
-                        target_paper_id: str | None = None) -> tuple[str, str | None]:
+                        target_paper_id: str | None = None, *,
+                        recovery_job_id: str | None = None) -> tuple[str, str | None]:
         """Move a validated PDF into managed storage and queue its first indexing."""
         paper_id = target_paper_id or f"upload:{digest}"
         self.upload_dir.mkdir(parents=True, exist_ok=True)
@@ -106,20 +107,34 @@ class PaperLibraryService:
         created_file = False
         try:
             with self.database.get_session() as session:
+                if recovery_job_id:
+                    failed = session.get(ResearchJobModel, recovery_job_id)
+                    if (not target_paper_id or not failed or failed.job_type != "ingestion"
+                            or failed.status not in {"failed", "partial_success", "interrupted", "cancelled"}
+                            or not any(p["paper_id"] == paper_id and p["status"] == "failed"
+                                       and p.get("stage") == "download"
+                                       for p in (failed.result or {}).get("papers", []))):
+                        raise LibraryConflictError("请在下载失败的论文下补传 PDF。")
+                    discovery_id = failed.options["discovery_job_id"]
                 if collection_id and session.get(PaperCollectionModel, collection_id) is None:
                     raise KeyError(collection_id)
                 paper = session.get(PaperModel, paper_id)
+                if target_paper_id and paper is None:
+                    raise KeyError(target_paper_id)
+                if target_paper_id and self._pdf_path(session, paper_id):
+                    raise LibraryConflictError("该论文已有可用 PDF，无需再次关联上传。")
+                self.ingestions.preflight_index()
                 if paper is None:
-                    if target_paper_id:
-                        raise KeyError(target_paper_id)
                     paper = PaperModel(paper_id=paper_id, title=title, authors=[], abstract="",
                                        venue="", citation_count=0, rank_score=0.0,
                                        availability="METADATA_ONLY", embedding_status="PENDING")
                     session.add(paper)
                     session.flush()
                 elif target_paper_id:
-                    if self._pdf_path(session, paper_id):
-                        raise LibraryConflictError("该论文已有可用 PDF，无需再次关联上传。")
+                    if recovery_job_id:
+                        from paper_downloader.src.utils.pdf_identity import pdf_matches_title
+                        if pdf_matches_title(temporary, paper.title) is False:
+                            raise LibraryConflictError("PDF 标题与所选论文不符，请检查文件。")
                     paper.embedding_status = "PENDING"
                     paper.index_signature = None
                     paper.availability = "METADATA_ONLY"
@@ -138,6 +153,12 @@ class PaperLibraryService:
                     session.add(PaperCollectionItemModel(collection_id=collection_id, paper_id=paper_id))
                 session.commit()
                 ready = paper.embedding_status.casefold() == "completed"
+                if ready:
+                    from rag_reader.config import RAGSettings
+                    from rag_reader.store_factory import milvus_index_scope
+                    settings = RAGSettings.from_env()
+                    if settings.vector_backend == "milvus":
+                        ready = (paper.index_signature or "").startswith(milvus_index_scope(settings) + ":")
         except Exception:
             if created_file:
                 destination.unlink(missing_ok=True)
@@ -152,9 +173,13 @@ class PaperLibraryService:
             for job in active:
                 if paper_id in (job.options or {}).get("paper_ids", []):
                     return paper_id, job.job_id
-        return paper_id, self.reindex(paper_id)
+        if recovery_job_id:
+            job = self.ingestions.create(IngestionRequest(discovery_job_id=discovery_id, paper_ids=[paper_id]),
+                                         index_checked=True, uploaded_digest=digest)
+            return paper_id, job.job_id
+        return paper_id, self.reindex(paper_id, index_checked=True)
 
-    def reindex(self, paper_id: str) -> str:
+    def reindex(self, paper_id: str, *, index_checked: bool = False) -> str:
         with self.database.get_session() as session:
             paper = session.get(PaperModel, paper_id)
             if paper is None:
@@ -167,6 +192,8 @@ class PaperLibraryService:
             )).all()
             if any(paper_id in (job.options or {}).get("paper_ids", []) for job in active):
                 raise LibraryConflictError("该论文已有正在进行的入库任务。")
+            if not index_checked:
+                self.ingestions.preflight_index()
             source_id = uuid4().hex
             session.add(ResearchJobModel(
                 job_id=source_id, job_type="research", query=paper.title,
@@ -179,7 +206,7 @@ class PaperLibraryService:
             session.commit()
         return self.ingestions.create(IngestionRequest(
             discovery_job_id=source_id, paper_ids=[paper_id],
-        )).job_id
+        ), index_checked=True).job_id
 
     @staticmethod
     def _pdf_path(session, paper_id: str) -> Path | None:

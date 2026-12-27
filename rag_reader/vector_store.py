@@ -93,6 +93,10 @@ class VectorStore:
                     f"{saved_fingerprint}/{saved_dimension}, requested {fingerprint}/{dimension}"
                 )
 
+    def has_paper(self, paper_id: str) -> bool:
+        """Check whether this collection contains a chunk for the paper."""
+        return bool(self.collection.get(where={"paper_id": paper_id}, limit=1, include=[]).get("ids"))
+
     def add_documents(
         self,
         chunks: Iterable[DocumentChunk],

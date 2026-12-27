@@ -13,15 +13,20 @@ from typing import Any, TypedDict
 
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
+from pydantic import ValidationError
 
 from ai_components.chains import generate_text, text_chain
 from ai_components.models import ProviderChatModel, as_chat_model
 from observability.tracing import trace_span
-from .evidence_graph import EvidenceGraph
-from .answer_contracts import RAGAnswerParseError, _fit_evidence, _parse_answer, _required_text
+from .evidence_graph import EvidenceGraph, supplemental_passages
+from .answer_contracts import RAGAnswerParseError, _extract_json, _fit_evidence, _parse_answer, _required_text
 from .prompt_adapter import build_messages
 from .prompts import RAG_QA_PROMPT, RAG_SUPPORT_VERIFIER_PROMPT
 from .schema import RAGAnswer
+from .single_paper_grounding import (
+    DRAFT_PROMPT, REVIEW_PROMPT, Draft, Review, covers_requested_precision, make_answer, merits_review,
+    recovery_focus, search_hint, supplement_query, validate_claims,
+)
 from .streaming import AnswerTextDecoder
 from .support_gate import strict_gate
 
@@ -43,11 +48,16 @@ class AnswerState(TypedDict, total=False):
     messages: list[dict[str, str]]
     raw_answer: str
     answer: dict[str, Any]
+    checked_draft: dict[str, Any]
+    before_supplement: dict[str, Any]
+    supplemented: bool
+    extra_chunks: int
 
 
 class AnswerGraph:
     def __init__(self, retriever, model_factory, question_rewriter, *, top_k=5,
-                 verify_support=False, evidence_strategy=None, answer_prompt=None):
+                 verify_support=False, evidence_strategy=None, answer_prompt=None,
+                 grounded_single_paper=False, single_paper_supplement=False):
         self.retriever = retriever
         self.model_factory = model_factory
         self.question_rewriter = question_rewriter
@@ -55,12 +65,29 @@ class AnswerGraph:
         self.verify_support = bool(verify_support)
         self.evidence_strategy = evidence_strategy
         self.answer_prompt = RAG_QA_PROMPT if answer_prompt is None else answer_prompt
+        self.label_papers = False
+        self.grounded_single_paper = grounded_single_paper
+        self.single_paper_supplement = single_paper_supplement
         graph = StateGraph(AnswerState)
         for name in ("rewrite", "retrieve", "prepare", "generate", "validate", "abstain"):
             graph.add_node(name, getattr(self, "_" + name))
         graph.add_edge(START, "rewrite")
         graph.add_edge("rewrite", "retrieve")
-        graph.add_conditional_edges("retrieve", self._route, {"prepare": "prepare", "abstain": "abstain"})
+        routes = {"prepare": "prepare", "abstain": "abstain"}
+        if self.grounded_single_paper:
+            for name in ("draft_claims", "review_claims", "supplement", "publish_grounded"):
+                graph.add_node(name, getattr(self, "_" + name))
+            routes.update(draft_claims="draft_claims", supplement="supplement")
+            graph.add_edge("draft_claims", "review_claims")
+            graph.add_conditional_edges("review_claims", self._grounding_route, {
+                "supplement": "supplement", "publish_grounded": "publish_grounded",
+            })
+            graph.add_conditional_edges(
+                "supplement", lambda state: "draft_claims" if state["extra_chunks"] else "publish_grounded",
+                {"draft_claims": "draft_claims", "publish_grounded": "publish_grounded"},
+            )
+            graph.add_edge("publish_grounded", END)
+        graph.add_conditional_edges("retrieve", self._route, routes)
         graph.add_edge("prepare", "generate")
         graph.add_edge("generate", "validate")
         graph.add_edge("validate", END)
@@ -92,15 +119,158 @@ class AnswerGraph:
 
     def _retrieve(self, state, config):
         self._check_cancel(config)
+        grounded = self.grounded_single_paper and len(state["paper_ids"]) == 1
         chunks, evidence = EvidenceGraph(self.retriever, top_k=self.top_k,
-                                         strategy=self.evidence_strategy).run(
+                                         strategy=self.evidence_strategy,
+                                         max_expansions=0 if grounded else None).run(
             state["paper_ids"], state["retrieval_question"], config=config,
         )
+        if self.single_paper_supplement and not grounded and len(state["paper_ids"]) == 1:
+            question = state["retrieval_question"]
+            self._emit(state, "status", {"stage": "supplementing"})
+            chunks = chunks + supplemental_passages(
+                self.retriever, state["paper_ids"][0], f"{recovery_focus(question)}. {question}",
+                chunks, top_k=self.top_k, config=config,
+            )
+            self._check_cancel(config)
+            if chunks:
+                evidence = {**evidence, "absent_paper_ids": [], "chunk_count": len(chunks),
+                            "sufficient": len(chunks) >= 2}
+        if grounded and not chunks:
+            return {"chunks": [], "evidence": evidence, "checked_draft": {
+                "status": "insufficient", "claims": [], "search_terms": recovery_focus(state["retrieval_question"]),
+            }}
         return {"chunks": chunks, "evidence": evidence}
 
+    def _route(self, state):
+        grounded = self.grounded_single_paper and len(state["paper_ids"]) == 1
+        if grounded and not state["chunks"]:
+            return "supplement"
+        if not state["chunks"] or state["evidence"]["absent_paper_ids"]:
+            return "abstain"
+        return "draft_claims" if grounded else "prepare"
+
+    def _grounded_call(self, state, config, messages, *, stage, max_tokens):
+        self._check_cancel(config)
+        client = self.model_factory()
+        model = as_chat_model(client)
+        options = {"temperature": 0.0, "max_tokens": max_tokens}
+        with trace_span(f"rag.single_paper.{stage}", as_type="generation", model=getattr(client, "model", None),
+                        input={"paper_ids": state["paper_ids"]}) as span:
+            if state["streaming"]:
+                if isinstance(model, ProviderChatModel):
+                    options["cancel_event"] = config.get("configurable", {}).get("cancel_event")
+                stream = text_chain(model, **options).stream({"messages": messages}, config=config)
+                try:
+                    parts = []
+                    for part in stream:
+                        self._check_cancel(config)
+                        parts.append(part)
+                    raw = "".join(parts)
+                finally:
+                    stream.close()
+            else:
+                raw = generate_text(model, messages, config=config, **options)
+            usage = client.get_token_usage()["last"] if hasattr(client, "get_token_usage") else {}
+            span.update(output={"answer_length": len(raw)}, usage_details={
+                "input_tokens": usage.get("prompt_tokens", 0),
+                "output_tokens": usage.get("completion_tokens", 0),
+            })
+        self._check_cancel(config)
+        return _extract_json(raw)
+
+    def _draft_claims(self, state, config):
+        data = {"paper_ids": state["paper_ids"], "papers": state["papers"], "question": state["question"],
+                "retrieval_question": state["retrieval_question"], "chunks": []}
+        messages, used = _fit_evidence(DRAFT_PROMPT, data, state["history"], state["chunks"],
+                                       state["prompt_max_chars"])
+        self._emit(state, "status", {"stage": "generating", "evidence_count": len(used),
+                                     "prompt_chars": len(json.dumps(messages, ensure_ascii=False))})
+        try:
+            raw = self._grounded_call(state, config, messages, stage="draft",
+                                      max_tokens=min(state["max_tokens"], 2048))
+            draft = Draft.model_validate(raw)
+        except (RAGAnswerParseError, ValidationError):
+            return {"checked_draft": {"status": "insufficient", "claims": [], "search_terms": ""}}
+        claims = validate_claims(draft, used, state["paper_ids"][0], state["retrieval_question"])
+        if not claims:
+            status = "insufficient"
+        elif (draft.status == "complete" and len(claims) == len(draft.claims)
+              and covers_requested_precision(state["retrieval_question"], claims)):
+            status = "supported"
+        else:
+            status = "partial"
+        terms = search_hint(draft.search_terms)
+        if not terms and status != "supported":
+            terms = recovery_focus(state["retrieval_question"])
+        return {"checked_draft": {"status": status, "claims": claims, "search_terms": terms}}
+
+    def _review_claims(self, state, config):
+        current = state["checked_draft"]
+        claims = current["claims"]
+        question = state["retrieval_question"]
+        if not claims or not merits_review(question, claims):
+            return {}
+        self._emit(state, "status", {"stage": "verifying"})
+        data = {"question": question, "original_question": state["question"], "claims": [
+            {"index": i, "text": claim.text, "evidence": [
+                {"section": c.section, "quote": quote} for c, quote in claim.evidence]}
+            for i, claim in enumerate(claims, 1)
+        ]}
+        messages = build_messages(REVIEW_PROMPT, data)
+        if len(json.dumps(messages, ensure_ascii=False)) > state["prompt_max_chars"]:
+            return {"checked_draft": {"status": "insufficient", "claims": [],
+                                      "search_terms": current["search_terms"]}}
+        try:
+            result = self._grounded_call(state, config, messages, stage="review",
+                                         max_tokens=min(384, state["max_tokens"]))
+            review = Review.model_validate(result)
+        except (RAGAnswerParseError, ValidationError):
+            return {"checked_draft": {"status": "insufficient", "claims": [],
+                                      "search_terms": current["search_terms"]}}
+        accepted = set(review.accepted)
+        kept = [claim for i, claim in enumerate(claims, 1) if i in accepted]
+        complete = current["status"] == "supported" and review.complete and len(kept) == len(claims)
+        terms = search_hint(review.search_terms) or current["search_terms"]
+        if not terms and not complete:
+            terms = recovery_focus(question)
+        return {"checked_draft": {"status": "supported" if complete else "partial" if kept else "insufficient",
+                                  "claims": kept, "search_terms": terms, "polarity": review.polarity}}
+
     @staticmethod
-    def _route(state):
-        return "abstain" if (not state["chunks"] or state["evidence"]["absent_paper_ids"]) else "prepare"
+    def _grounding_route(state):
+        draft = state["checked_draft"]
+        if draft["status"] != "supported" and draft["search_terms"] and not state.get("supplemented"):
+            return "supplement"
+        return "publish_grounded"
+
+    def _supplement(self, state, config):
+        self._check_cancel(config)
+        prior = state["checked_draft"]
+        question = state["retrieval_question"]
+        query = supplement_query(question, prior["search_terms"], has_supported_claims=bool(prior["claims"]))
+        extra = []
+        if query != question:
+            self._emit(state, "status", {"stage": "supplementing"})
+            extra = supplemental_passages(self.retriever, state["paper_ids"][0], query, state["chunks"],
+                                          top_k=self.top_k, config=config)
+        self._check_cancel(config)
+        return {"supplemented": True, "extra_chunks": len(extra), "before_supplement": prior,
+                "chunks": state["chunks"] + extra}
+
+    def _publish_grounded(self, state, config):
+        self._check_cancel(config)
+        best = state["checked_draft"]
+        before = state.get("before_supplement")
+        if before and best["status"] != "supported" and len(before["claims"]) > len(best["claims"]):
+            best = before
+        missing = best["search_terms"] if best["status"] != "supported" else ""
+        answer = make_answer(state["question"], best["status"], best["claims"], missing, best.get("polarity"))
+        self._emit(state, "status", {"stage": "grounded", "evidence_status": answer.evidence_status,
+                                     "supplemented": bool(state.get("supplemented")),
+                                     "extra_chunks": state.get("extra_chunks", 0)})
+        self._emit(state, "delta", {"text": answer.answer})
+        return {"answer": answer.model_dump(mode="json")}
 
     def _prepare(self, state, config):
         self._check_cancel(config)
@@ -118,7 +288,7 @@ class AnswerGraph:
             payload = {**({"paper_id": ids[0]} if len(ids) == 1 else {"paper_ids": ids}),
                        "question": state["question"], "chunks": []}
         messages, chunks = _fit_evidence(prompt, payload, state["history"],
-                                        state["chunks"], state["prompt_max_chars"])
+                                        state["chunks"], state["prompt_max_chars"], label_papers=self.label_papers)
         self._emit(state, "status", {"stage": "generating", "evidence_count": len(chunks),
                                     "prompt_chars": len(json.dumps(messages, ensure_ascii=False))})
         return {"messages": messages, "chunks": chunks}

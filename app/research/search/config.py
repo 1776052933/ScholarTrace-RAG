@@ -1,7 +1,12 @@
 """搜索 Agent 配置。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+from API_key import key_manager
 
 
 @dataclass(frozen=True)
@@ -14,13 +19,16 @@ class SearchAgentConfig:
     quality_threshold: float = 0.72
     request_timeout_seconds: float = 20.0
     use_llm: bool = False
-    serpapi_api_key: str = ""
-    openalex_api_key: str = ""
+    serpapi_api_key: str = field(default="", repr=False)
+    openalex_api_key: str = field(default="", repr=False)
     openalex_mailto: str = ""
+    pubmed_api_key: str = field(default="", repr=False)
+    pubmed_email: str = ""
 
     @classmethod
     def from_env(cls) -> "SearchAgentConfig":
         env = os.environ
+        keys = search_api_keys()
         return cls(
             max_rounds=int(env.get("SEARCH_AGENT_MAX_ROUNDS", cls.max_rounds)),
             results_per_task=int(env.get("SEARCH_AGENT_RESULTS_PER_TASK", cls.results_per_task)),
@@ -30,30 +38,25 @@ class SearchAgentConfig:
             quality_threshold=float(env.get("SEARCH_AGENT_QUALITY_THRESHOLD", cls.quality_threshold)),
             request_timeout_seconds=float(env.get("SEARCH_AGENT_TIMEOUT", cls.request_timeout_seconds)),
             use_llm=env.get("SEARCH_AGENT_USE_LLM", "false").lower() in {"1", "true", "yes"},
-            serpapi_api_key=_serpapi_key(env.get("SERPAPI_API_KEY", "")),
-            openalex_api_key=_optional_key("openalex", env.get("OPENALEX_API_KEY", "")),
+            serpapi_api_key=keys["serpapi"],
+            openalex_api_key=keys["openalex"],
             openalex_mailto=env.get("OPENALEX_MAILTO", ""),
+            pubmed_api_key=keys["pubmed"],
+            pubmed_email=env.get("PUBMED_EMAIL", ""),
         )
 
 
-def _serpapi_key(env_value: str) -> str:
-    """优先读取环境变量，否则使用项目 API_key 密钥管理器。"""
-    if env_value.strip():
-        return env_value.strip()
-    try:
-        from API_key.key_manager import key_get
-
-        return str(key_get("serpapi") or "").strip()
-    except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError):
-        return ""
-
-
-def _optional_key(name: str, env_value: str) -> str:
-    if env_value.strip():
-        return env_value.strip()
-    try:
-        from API_key.key_manager import key_get
-
-        return str(key_get(name) or "").strip()
-    except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError):
-        return ""
+def search_api_keys() -> dict[str, str]:
+    """Read search credentials from the backend environment or legacy local store."""
+    local = dotenv_values(Path(__file__).resolve().parents[3] / ".env", interpolate=False)
+    keys = {}
+    for service in ("serpapi", "openalex", "semantic_scholar", "pubmed"):
+        variable = f"{service.upper()}_API_KEY"
+        value = (os.getenv(variable) or "").strip() or (local.get(variable) or "").strip()
+        if not value:
+            try:
+                value = str(key_manager.key_get(service) or "").strip()
+            except (OSError, RuntimeError, TypeError, ValueError):
+                value = ""
+        keys[service] = value
+    return keys

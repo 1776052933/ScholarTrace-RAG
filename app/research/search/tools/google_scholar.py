@@ -28,6 +28,8 @@ class GoogleScholarTool:
         query: str,
         limit: int = 10,
         publication_date_to: str | None = None,
+        *,
+        publication_date_from: str | None = None,
     ) -> List[PaperMetadata]:
         """搜索 Google Scholar；缺少 Key 或 API 失败时返回空列表。"""
         if not query.strip() or limit < 1:
@@ -42,6 +44,9 @@ class GoogleScholarTool:
             "api_key": self.api_key,
             "num": min(limit, 20),
         }
+        start_year = _date_year(publication_date_from)
+        if start_year is not None:
+            values["as_ylo"] = start_year
         cutoff_year = _date_year(publication_date_to)
         if cutoff_year is not None:
             values["as_yhi"] = cutoff_year

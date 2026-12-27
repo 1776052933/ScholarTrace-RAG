@@ -1,4 +1,4 @@
-"""统一管理 Google Scholar、arXiv 和 OpenAlex 搜索。"""
+"""统一检索通用论文源和按查询启用的专业论文源。"""
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
@@ -6,6 +6,8 @@ import inspect
 import logging
 from typing import Dict, Iterable, List, Optional, Protocol
 
+from .config import SearchAgentConfig
+from .dates import within_publication_range
 from .identifiers import (
     canonical_paper_key,
     enrich_paper_identifiers,
@@ -16,6 +18,8 @@ from .identifiers import (
 )
 from .schema import Paper, PaperMetadata, SearchPlan, SearchResult
 from .tools import ArxivTool, GoogleScholarTool, OpenAlexTool
+from .tools.acl_anthology import AclAnthologyTool
+from .tools.pubmed import PubMedTool
 
 
 logger = logging.getLogger(__name__)
@@ -28,11 +32,13 @@ class SearchTool(Protocol):
         query: str,
         limit: int = 10,
         publication_date_to: Optional[str] = None,
+        *,
+        publication_date_from: Optional[str] = None,
     ) -> List[PaperMetadata]: ...
 
 
 class PaperSearcher:
-    """对计划中的每条查询调用全部论文源，合并并去重结果。"""
+    """对计划中的每条查询检索适用论文源，合并并去重结果。"""
 
     def __init__(
         self,
@@ -40,12 +46,20 @@ class PaperSearcher:
         *,
         results_per_query: int = 10,
         max_workers: int = 9,
+        config: SearchAgentConfig | None = None,
     ) -> None:
-        self.tools = tools or {
-            "google_scholar": GoogleScholarTool(),
-            "arxiv": ArxivTool(),
-            "openalex": OpenAlexTool(),
-        }
+        if tools is None:
+            config = config or SearchAgentConfig.from_env()
+            timeout = config.request_timeout_seconds
+            tools = {
+                "google_scholar": GoogleScholarTool(config.serpapi_api_key, timeout),
+                "arxiv": ArxivTool(timeout),
+                "openalex": OpenAlexTool(config.openalex_mailto, timeout, config.openalex_api_key),
+                "acl_anthology": AclAnthologyTool(),
+            }
+            if config.pubmed_api_key:
+                tools["pubmed"] = PubMedTool(config.pubmed_api_key, timeout, email=config.pubmed_email)
+        self.tools = tools
         self.results_per_query = results_per_query
         self.max_workers = max_workers
 
@@ -53,18 +67,26 @@ class PaperSearcher:
         self,
         plan: SearchPlan,
         *,
+        publication_date_from: Optional[str] = None,
         publication_date_to: Optional[str] = None,
     ) -> SearchResult:
         """执行 SearchPlan，返回带查询来源信息的统一 SearchResult。"""
-        jobs = [
-            (query.query, source_name, tool)
-            for query in plan.queries
-            for source_name, tool in self.tools.items()
-        ]
-        query_sources = {
-            query.query: list(self.tools.keys())
-            for query in plan.queries
+        start = date.fromisoformat(publication_date_from) if publication_date_from else None
+        end = date.fromisoformat(publication_date_to) if publication_date_to else None
+        jobs = []
+        query_sources = {}
+        ready_tools = {
+            name: tool for name, tool in self.tools.items()
+            if not isinstance(tool, AclAnthologyTool) or tool.path.is_file()
         }
+        for query in dict.fromkeys(item.query for item in plan.queries):
+            context = f"{plan.original_query} {query}"
+            query_sources[query] = []
+            for source_name, tool in ready_tools.items():
+                if isinstance(tool, (AclAnthologyTool, PubMedTool)) and not tool.matches(context):
+                    continue
+                query_sources[query].append(source_name)
+                jobs.append((query, source_name, tool))
         papers: List[Paper] = []
         if jobs:
             with ThreadPoolExecutor(max_workers=min(self.max_workers, len(jobs))) as executor:
@@ -74,7 +96,9 @@ class PaperSearcher:
                         tool,
                         query_text,
                         self.results_per_query,
+                        publication_date_from,
                         publication_date_to,
+                        plan.original_query,
                     ): (query_text, source_name)
                     for query_text, source_name, tool in jobs
                 }
@@ -82,12 +106,12 @@ class PaperSearcher:
                     query_text, source_name = futures[future]
                     try:
                         for item in future.result():
-                            if not _within_publication_cutoff(item, publication_date_to):
+                            if not within_publication_range(item, start, end):
                                 continue
                             papers.append(to_internal_paper(item, query_text, source_name))
                     except Exception as exc:
                         # 工具本身已经降级为空列表；此处是防止第三方自定义工具中断 Agent。
-                        logger.warning("论文源 %s 搜索失败：%s", source_name, exc)
+                        logger.warning("论文源 %s 搜索失败：%s", source_name, type(exc).__name__)
 
         merged = deduplicate_papers(papers)
         used = "；".join(dict.fromkeys(query.query for query in plan.queries))
@@ -237,38 +261,18 @@ def _search_tool(
     tool: SearchTool,
     query: str,
     limit: int,
+    publication_date_from: Optional[str],
     publication_date_to: Optional[str],
+    original_query: str,
 ) -> List[PaperMetadata]:
-    if publication_date_to and _accepts_publication_cutoff(tool.search):
-        return tool.search(query, limit, publication_date_to=publication_date_to)
-    return tool.search(query, limit)
-
-
-def _accepts_publication_cutoff(method) -> bool:
-    try:
-        parameters = inspect.signature(method).parameters.values()
-    except (TypeError, ValueError):
-        return False
-    return any(
-        parameter.name == "publication_date_to"
-        or parameter.kind == inspect.Parameter.VAR_KEYWORD
-        for parameter in parameters
-    )
-
-
-def _within_publication_cutoff(
-    paper: PaperMetadata,
-    publication_date_to: Optional[str],
-) -> bool:
-    if not publication_date_to:
-        return True
-    try:
-        cutoff = date.fromisoformat(publication_date_to)
-    except ValueError:
-        return True
-    if paper.publication_date:
+    options = {"original_query": original_query} if isinstance(tool, AclAnthologyTool) else {}
+    if publication_date_from or publication_date_to:
         try:
-            return date.fromisoformat(paper.publication_date[:10]) <= cutoff
-        except ValueError:
-            pass
-    return paper.year is None or paper.year <= cutoff.year
+            parameters = inspect.signature(tool.search).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        accepts_options = any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
+        for name, value in (("publication_date_from", publication_date_from), ("publication_date_to", publication_date_to)):
+            if value and (accepts_options or name in parameters):
+                options[name] = value
+    return tool.search(query, limit, **options)

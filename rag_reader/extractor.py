@@ -31,6 +31,7 @@ class PaperKnowledgeExtractor:
         llm_client: Optional[DeepSeekClient] = None,
         *,
         max_input_chars: int = 60000,
+        max_output_tokens: int = 3000,
     ) -> None:
         if (
             isinstance(max_input_chars, bool)
@@ -40,6 +41,9 @@ class PaperKnowledgeExtractor:
             raise ValueError("max_input_chars must be a positive integer")
         self.llm_client = llm_client
         self.max_input_chars = max_input_chars
+        if max_output_tokens <= 0:
+            raise ValueError("max_output_tokens must be a positive integer")
+        self.max_output_tokens = max_output_tokens
         self._client_lock = Lock()
 
     def extract(self, document: PaperDocument) -> PaperKnowledge:
@@ -64,7 +68,7 @@ class PaperKnowledgeExtractor:
         response = generate_text(client,
             build_messages(PAPER_EXTRACTION_PROMPT, payload),
             temperature=0.0,
-            max_tokens=3000,
+            max_tokens=self.max_output_tokens,
         )
         try:
             data = _extract_json(response)

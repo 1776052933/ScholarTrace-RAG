@@ -3,12 +3,12 @@
 from email.utils import parsedate_to_datetime
 import json
 import logging
-import os
 from threading import Lock
 import time
 from typing import Any, Callable, List, Optional
 from urllib import error, parse, request
 
+from ..config import search_api_keys
 from ..schema import PaperMetadata
 
 
@@ -169,7 +169,7 @@ class SemanticScholarTool:
 def search(query: str, limit: int = 10) -> List[PaperMetadata]:
     """模块级便捷接口。"""
     return SemanticScholarTool(
-        api_key=os.getenv("SEMANTIC_SCHOLAR_API_KEY", "") or _project_key(),
+        api_key=search_api_keys()["semantic_scholar"],
     ).search(query, limit)
 
 
@@ -228,12 +228,3 @@ def _parse_retry_after(value: Optional[str]) -> Optional[float]:
             return max(0.0, target.timestamp() - now)
         except (TypeError, ValueError, OverflowError):
             return None
-
-
-def _project_key() -> str:
-    try:
-        from API_key.key_manager import key_get
-
-        return str(key_get("semantic_scholar") or "").strip()
-    except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError):
-        return ""

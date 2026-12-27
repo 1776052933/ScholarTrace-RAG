@@ -30,12 +30,10 @@ def _api(method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
 
 
 @mcp.tool()
-def search_papers(query: str, max_papers: int = 3, max_search_rounds: int = 2) -> dict[str, Any]:
+def search_papers(query: str, max_search_rounds: int = 2) -> dict[str, Any]:
     """Start an academic search. Poll get_job_status for ranked candidate papers."""
     job = _api("POST", "/api/v1/jobs", {
-        "query": query, "max_papers": max_papers, "max_search_rounds": max_search_rounds,
-        "download_papers": False, "enable_rag": False,
-        "summarize": False, "extract_knowledge": False,
+        "query": query, "max_search_rounds": max_search_rounds,
     })
     return {"job_id": job["job_id"], "status": job["status"], "stage": job.get("stage")}
 

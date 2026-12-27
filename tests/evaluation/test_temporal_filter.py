@@ -28,28 +28,32 @@ def _paper(title: str, year: int, publication_date: str | None = None) -> PaperM
     )
 
 
-def test_searcher_passes_cutoff_and_filters_exact_dates():
+def test_searcher_passes_both_dates_and_filters_inclusive_boundaries():
     class DateAwareTool:
         source = "fake"
 
         def __init__(self):
-            self.cutoff = None
+            self.bounds = None
 
-        def search(self, query, limit=10, publication_date_to=None):
-            self.cutoff = publication_date_to
+        def search(self, query, limit=10, publication_date_to=None, *, publication_date_from=None):
+            self.bounds = (publication_date_from, publication_date_to)
             return [
-                _paper("eligible", 2024, "2024-05-01"),
+                _paper("before", 2024, "2024-01-31"),
+                _paper("start", 2024, "2024-02-01"),
+                _paper("end", 2024, "2024-06-30"),
                 _paper("future", 2024, "2024-08-01"),
+                PaperMetadata(title="undated", source="fake"),
             ]
 
     tool = DateAwareTool()
     result = PaperSearcher({"fake": tool}).search(
         _plan(),
+        publication_date_from="2024-02-01",
         publication_date_to="2024-06-30",
     )
 
-    assert tool.cutoff == "2024-06-30"
-    assert [paper.title for paper in result.papers] == ["eligible"]
+    assert tool.bounds == ("2024-02-01", "2024-06-30")
+    assert [paper.title for paper in result.papers] == ["start", "end"]
 
 
 def test_searcher_keeps_legacy_tools_and_filters_by_year():

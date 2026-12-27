@@ -26,7 +26,8 @@ Compose 的运行默认值是 **Milvus 混合检索（dense + BM25）+ RRF 合�
 RAG_VECTOR_BACKEND=milvus
 RAG_COLLECTION_NAME=paper_chunks_m3
 RAG_RETRIEVAL_MODE=hybrid
-RAG_CANDIDATE_K=20
+RAG_SINGLE_PAPER_CANDIDATE_K=10
+RAG_SINGLE_PAPER_SEARCH_DEPTH=20
 RAG_RERANKER_ENABLED=true
 RAG_RERANKER_MODEL=BAAI/bge-reranker-v2-m3
 RAG_PDF_PARSER_BACKEND=docling
@@ -34,7 +35,19 @@ RAG_PDF_PARSER_BACKEND=docling
 
 实际部署值可在 `.env` 覆盖；`.env.example` 和 `compose.yaml` 给出默认配置。`RAGSettings` 的检索模式和重排开关也分别默认为 `hybrid`、`true`。直接在代码中无环境变量构造 `RAGReader()` 时，向量库仍默认 Chroma；Chroma 只支持 dense，`pipeline.py` 会自动使用 dense 检索，重排仍可启用。需要混合检索时必须选择 Milvus，并在入库和问答两端使用同一索引配置。
 
-配置 `RAG_RERANKER_ENABLED=false` 可做无重排消融；`RAG_RETRIEVAL_MODE=dense` 或 `bm25` 可做检索消融。默认的严格支持性二次模型核验仍关闭，因现有对照实验发现过度拒答；问答继续走引用解析和已有答案约束。
+单篇问答默认在该论文内对 Dense 和 BM25 各取最多 20 段，RRF 融合后取前 10 段交给 BGE 重排，最终按 `RAG_TOP_K` 取证据（默认 5 段）。多篇问答与全库检索使用通用的 100→50 预算；多篇问答按各论文分配最终证据。显式配置 `RAG_SEARCH_DEPTH` 或 `RAG_CANDIDATE_K` 时，通用配置也会覆盖单篇默认值，单篇专用变量优先。配置 `RAG_RERANKER_ENABLED=false` 可做无重排消融；`RAG_RETRIEVAL_MODE=dense` 或 `bm25` 可做检索消融。严格支持性二次模型核验默认关闭，因现有对照实验发现过度拒答；问答继续走引用解析和已有答案约束。
+
+单篇问答复用同一批 BGE 分数筛证据。出现明确的本文实验段时，数据集和结果题会优先用该段，相关工作排在后面。明确比较两个名称且前五只覆盖其中一个、对照方法题缺少实验里的基线清单，或列表题的前五存在高度重复的内容时，可从已重排候选补一段。答案上下文仍受 `RAG_TOP_K` 限制。输入里的 `evidence_scope` 标注相关工作和本文实验，保留原有表格、标题等条目类型。
+
+单篇会话的流式请求可传 `answer_mode: "fast"`，开启重排时使用同一 BGE 权重的 CPU INT8 动态量化版本。默认请求值为 `"standard"`，使用 FP32 重排。两种模式共享首轮检索预算与问答规则。INT8 依赖 PyTorch 的 FBGEMM 量化支持。
+
+单篇会话、FastAPI 单篇问答入口默认用 `deepseek-v4-pro` 的 JSON 输出并关闭思考模式。DeepSeek 云端配置下复用 `DEEPSEEK_API_KEY`。其它流程用本地模型时，通过 `SINGLE_PAPER_DEEPSEEK_API_KEY` 提供 API 服务所用的云端密钥。
+
+单篇默认将检索到的原文片段交给模型作答，通过 SSE 增量展示正文，并保留引用及原文定位。定向补检与逐结论核验可通过 `RAGReader(grounded_single_paper=True)` 在评测中启用。100 道同模型对照中，这套实验流程提高了标注证据命中率，同时增加误拒和延迟。已保存的实验回答仍可显示 `evidence_status` 和按 `claim_index` 分组的引文。
+
+只比较补检效果时，可设置 `RAG_SINGLE_PAPER_SUPPLEMENT_ENABLED=true`。该模式用问题相关的关键词在同一篇论文内补检一轮，保留首轮片段的顺序并追加最多三个新片段，沿用原回答提示词和一次生成的流程。此开关默认关闭。
+
+Milvus 入库请求会提前校验目标集合的解析、切分和模型配置。冲突时可恢复原配置，或设置新的 `RAG_COLLECTION_NAME` 后重建索引。工作进程会在处理 PDF 前再次校验模型版本与维度，写入时仍检查实际生成的向量维度。
 
 ## 关键文件
 

@@ -1,5 +1,25 @@
 # AutoPaper LitSearch 测评
 
+## 本轮回归
+
+运行前先读[实测范围和指标说明](../docs/RELEASE_AUDIT.md)。以下命令在有项目源码、已配置本地千问的 API 环境运行。输出目录用新的空目录，避免复用旧结果。联网检索会使用后台已配置的检索源及其配额。
+
+```bash
+python -m evaluation.live_discovery --output tmp/live50
+python -m evaluation.release_metrics --discovery tmp/live50 --checkpoints
+python -m evaluation.live_reading --output tmp/baseline18
+python -m evaluation.live_reading --quick-comparison --output tmp/quick12
+```
+
+联网评测使用内置 50 个查询和目标题名。实库问答需事先按 `live_reading.PAPERS` 中的论文 ID 完成索引，使用部署中的 Milvus 和本地千问。默认执行原参数对照，第二条问答命令测试快速方案。
+
+以下两项需要原本地 QASPER 归档。原文、模型输出和本地检索日志未随代码公开。归档包含 `manifest.json`、`current/<题号>.json`（含首次检索的片段）和 `scored_cases.json`。没有归档时可查看本轮脱敏计数，不能重跑相同的冻结证据对照。
+
+```bash
+python -m evaluation.paired_attribution --archive evaluation/runs/qasper_qwen_supplement_only --output tmp/pairs30
+python -m evaluation.release_metrics --pairs tmp/pairs30 --single evaluation/runs/qasper_qwen_supplement_only
+```
+
 **当前版本 RAG 核心评测统一入口**见 [CURRENT.md](CURRENT.md)，支持 LitSearch、QASPER 和 ScholarQA-CS 数据适配。下文仍描述历史实时搜索评测。
 
 已有当前版本结果可通过 `python -m evaluation.score_current --run-dir ... --phase answer`
@@ -30,7 +50,7 @@ M0 固定基线评测（QASPER 全文问答与 LitSearch 固定语料检索）�
 
 ```powershell
 conda activate pywork
-cd D:\files\Auto_Paper-model
+cd D:\projects\ScholarTrace-RAG
 python -m pip install -r evaluation\requirements.txt
 ```
 
@@ -106,7 +126,7 @@ python -m evaluation.run_litsearch `
 
 - Module name：`evaluation.run_litsearch`
 - Parameters：`--limit 1 --top-k 20 --max-search-rounds 1`
-- Working directory：`D:\files\Auto_Paper-model`
+- Working directory：`D:\projects\ScholarTrace-RAG`
 - Python interpreter：`pywork`
 
 ## PaSa RealScholarQuery

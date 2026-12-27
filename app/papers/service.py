@@ -35,6 +35,8 @@ class LiteratureService:
     ) -> None:
         self.database = database or DatabaseManager()
         self.download_function = download_function
+        self.download_cancel = None
+        self.locators = {}
         self.last_download_results: List[Dict[str, Any]] = []
         if create_tables:
             self.database.create_tables()
@@ -74,6 +76,8 @@ class LiteratureService:
             coordinator = PaperDownloadCoordinator(
                 session,
                 download_function=self.download_function,
+                download_cancel=self.download_cancel,
+                locators=self.locators,
                 output_dir=output_dir,
                 engine=engine,
                 timeout=timeout,
@@ -208,44 +212,6 @@ class LiteratureService:
                     "error": f"{type(exc).__name__}: {exc}",
                 })
         return results
-
-    def prepare_and_ingest(
-        self,
-        ranking_result: Any,
-        reader: Any,
-        *,
-        scores: Optional[Mapping[str, Any]] = None,
-        target_count: Optional[int] = None,
-        output_dir: str = "./papers",
-        text_output_dir: str = "./papers/text",
-        engine: str = "academic_oa",
-        timeout: int = 30,
-        retry_failed: bool = False,
-    ) -> List[Dict[str, Any]]:
-        """完成“注册→下载→RAG 摄取→数据库状态回写”端到端流程。"""
-        resources = self.prepare_for_reader(
-            ranking_result,
-            scores=scores,
-            target_count=target_count,
-            output_dir=output_dir,
-            engine=engine,
-            timeout=timeout,
-            retry_failed=retry_failed,
-        )
-        remove_paper = getattr(reader, "remove_paper", None)
-        if callable(remove_paper):
-            for item in self.last_download_results:
-                if item.get("success") or not item.get("paper_id"):
-                    continue
-                removed_id = str(item["paper_id"])
-                remove_paper(removed_id)
-                if getattr(getattr(reader, "vector_store", None), "index_scope", None):
-                    self._mark_index_invalid(removed_id, "PENDING")
-        return self.ingest_into_reader(
-            resources,
-            reader,
-            text_output_dir=text_output_dir,
-        )
 
     def prepare_documents(
         self,

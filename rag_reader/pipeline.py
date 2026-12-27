@@ -55,6 +55,7 @@ class RAGReader:
         retriever: Optional[PaperRetriever] = None,
         llm_client: Optional[DeepSeekClient] = None,
         settings: Optional[RAGSettings] = None,
+        grounded_single_paper: bool = False,
     ) -> None:
         self.settings = settings or RAGSettings.from_env()
         self.document_loader = document_loader or DocumentLoader()
@@ -86,8 +87,11 @@ class RAGReader:
                 else "dense"
             ),
             candidate_k=self.settings.retrieval_candidate_k,
+            search_depth=self.settings.retrieval_search_depth,
+            single_paper_limits=(self.settings.single_paper_search_depth, self.settings.single_paper_candidate_k),
+            quick_comparison=self.settings.reranker_enabled and self.settings.reranker_precision == "int8",
             reranker=(
-                CrossEncoderReranker(self.settings.reranker_model)
+                CrossEncoderReranker(self.settings.reranker_model, precision=self.settings.reranker_precision)
                 if self.settings.reranker_enabled else None
             ),
         )
@@ -97,12 +101,27 @@ class RAGReader:
             self.retriever, llm_client=shared_client, top_k=self.settings.retrieval_top_k,
             verify_support=self.settings.strict_support_enabled,
             evidence_strategy=self.settings.evidence_strategy,
+            grounded_single_paper=grounded_single_paper,
+            single_paper_supplement=self.settings.single_paper_supplement,
         )
         self.summarizer = summarizer or PaperSummarizer(llm_client=shared_client)
 
         self._documents: Dict[str, PaperDocument] = {}
         self._chunks: Dict[str, List[DocumentChunk]] = {}
         self._lock = RLock()
+
+    def preflight_ingestion(self) -> None:
+        check = getattr(self.vector_store, "preflight_ingestion", None)
+        if not callable(check):
+            return
+        if isinstance(self.embedding_model, EmbeddingModel):
+            exists = check(model_name=self.embedding_model.model_name,
+                           normalized=self.embedding_model.normalize_embeddings)
+            if exists:
+                check(fingerprint=embedding_fingerprint(self.embedding_model),
+                      dimension=self.embedding_model.vector_dimension())
+        else:
+            check(fingerprint=embedding_fingerprint(self.embedding_model))
 
     def ingest_paper(self, resource: PaperResource) -> List[DocumentChunk]:
         """加载论文、清洗切片、生成向量并写入向量数据库。
@@ -111,6 +130,7 @@ class RAGReader:
         使用 ``DocumentLoader`` 读取的文本。重新摄取同一论文时会替换该论文原有
         的向量记录，避免旧 Chunk 残留。
         """
+        self.preflight_ingestion()
         return self.ingest_prepared(self.prepare_paper(resource))
 
     def prepare_paper(self, resource: PaperResource) -> tuple[PaperDocument, List[DocumentChunk]]:

@@ -193,11 +193,13 @@ def download_pdf(
     _report(callback, 0.0, f"准备下载: {paper.title[:60]}")
 
     errors: list[str] = []
+    attempted: set[str] = set()
     if _has_exact_locator(paper):
         _report(callback, 0.1, "使用已有 URL/DOI/arXiv ID 直接解析 PDF")
         direct_downloader: Optional[PaperDownloader] = None
         try:
             direct_downloader = _new_downloader(engine, timeout)
+            direct_downloader.attempted_pdf_urls = attempted
             downloaded = direct_downloader.download(
                 paper,
                 output_dir=output_dir,
@@ -227,6 +229,7 @@ def download_pdf(
         dl: Optional[PaperDownloader] = None
         try:
             dl = _new_downloader(eng_name, timeout)
+            dl.attempted_pdf_urls = attempted
             _report(callback, 0.2, f"使用 {eng_name} 搜索中...")
 
             papers = dl.search(requested_title, max_results=3, engines=[eng_name])

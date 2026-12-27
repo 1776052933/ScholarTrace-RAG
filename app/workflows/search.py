@@ -89,7 +89,8 @@ class GraphSearchAgent:
         plan = _plan(state["plan"])
         search_input = SearchInput.model_validate(state["search_input"])
         found = self.agent.searcher.search(
-            plan, publication_date_to=getattr(search_input, "publication_date_to", None)
+            plan, publication_date_from=search_input.publication_date_from,
+            publication_date_to=search_input.publication_date_to,
         )
         previous = [Paper.model_validate(item) for item in state.get("papers", [])]
         merged = deduplicate_papers([*previous, *(to_internal_paper(item) for item in found.papers)])

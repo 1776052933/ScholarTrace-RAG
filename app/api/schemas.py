@@ -1,29 +1,26 @@
 """Stable HTTP request and response contracts for the M2 application."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.config import AnswerMode, AnswerModelId, RESEARCH_MODEL_NAME_PATTERN, ResearchModelId
 
 
 class ResearchOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: str = Field(min_length=1, max_length=2000)
-    max_papers: int = Field(default=3, ge=1, le=20)
     max_search_rounds: int = Field(default=1, ge=1, le=10)
-    download_papers: bool = True
-    enable_rag: bool = True
-    summarize: bool = True
-    extract_knowledge: bool = True
-    question: str | None = None
+    max_search_results: int | None = Field(default=None, ge=1, strict=True)
     use_query_llm: bool = True
+    research_model_id: ResearchModelId | None = None
+    research_model_name: str | None = Field(default=None, pattern=RESEARCH_MODEL_NAME_PATTERN)
     enable_citation_tracking: bool = True
-    publication_date_to: str | None = None
-    download_engine: Literal["academic_oa", "auto", "arxiv", "openalex", "crossref", "scholar"] = "academic_oa"
-    download_timeout: int = Field(default=30, ge=10, le=300)
-    retry_failed_downloads: bool = False
+    publication_date_from: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    publication_date_to: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
     @field_validator("query")
     @classmethod
@@ -35,13 +32,15 @@ class ResearchOptions(BaseModel):
 
     @model_validator(mode="after")
     def check_dependencies(self) -> "ResearchOptions":
-        if self.enable_rag and not self.download_papers:
-            raise ValueError("enable_rag requires download_papers")
-        if not self.enable_rag and (self.summarize or self.extract_knowledge or self.question):
-            raise ValueError("summary, extraction and question require enable_rag")
-        if self.publication_date_to:
-            from datetime import date
-            date.fromisoformat(self.publication_date_to)
+        if self.research_model_name and self.research_model_id in {None, "local-qwen"}:
+            raise ValueError("research_model_name requires a cloud research provider")
+        start = date.fromisoformat(self.publication_date_from) if self.publication_date_from else None
+        end = date.fromisoformat(self.publication_date_to) if self.publication_date_to else None
+        today = date.today()
+        if any(value and not 1900 <= value.year <= today.year for value in (start, end)):
+            raise ValueError(f"年份须在 1900 至 {today.year} 之间")
+        if start and start > (end or today):
+            raise ValueError("起始日期不能晚于截止日期")
         return self
 
 
@@ -86,10 +85,34 @@ class JobListItem(BaseModel):
     elapsed_seconds: float = 0.0
 
 
+class SearchHistoryPage(BaseModel):
+    items: list[JobListItem]
+    total: int
+    has_more: bool
+
+
+class ResearchJobView(BaseModel):
+    job: JobSnapshot
+    options: ResearchOptions | None = None
+    ingestion: JobSnapshot | None = None
+    ingestions: list[JobSnapshot] = Field(default_factory=list)
+
+
+class ReadingGuideRequest(BaseModel):
+    paper_id: str = Field(min_length=1, max_length=255)
+    model_id: AnswerModelId | None = None
+
+
 class QuestionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     paper_id: str = Field(min_length=1, max_length=255)
     question: str = Field(min_length=1, max_length=2000)
+    model_id: AnswerModelId | None = None
+
+
+class AnswerModelOption(BaseModel):
+    id: AnswerModelId
+    label: str
 
 
 class QuestionResponse(BaseModel):
@@ -118,6 +141,7 @@ class MultiPaperQuestionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     paper_ids: list[str] = Field(min_length=2, max_length=5)
     question: str = Field(min_length=1, max_length=2000)
+    model_id: AnswerModelId | None = None
 
     @field_validator("paper_ids")
     @classmethod
@@ -138,6 +162,8 @@ class PaperSummary(BaseModel):
     paper_id: str
     title: str
     authors: list[str]
+    doi: str | None = None
+    venue: str = ""
     year: int | None
     availability: str
     embedding_status: str
@@ -159,6 +185,7 @@ class ConversationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     paper_ids: list[str] = Field(min_length=1, max_length=5)
     title: str | None = Field(default=None, max_length=200)
+    auto_title: bool = False
 
     @field_validator("paper_ids")
     @classmethod
@@ -169,9 +196,20 @@ class ConversationCreate(BaseModel):
         return cleaned
 
 
+class ConversationRename(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=200)
+
+
+class ConversationPaperActivity(BaseModel):
+    paper_ids: list[str] = Field(min_length=1, max_length=500)
+
+
 class ConversationMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=2000)
+    answer_mode: AnswerMode = "standard"
+    model_id: AnswerModelId | None = None
 
     @field_validator("question")
     @classmethod
@@ -190,6 +228,7 @@ class ConversationSummary(BaseModel):
     active_turn_id: str | None
     created_at: datetime
     updated_at: datetime
+    last_question_at: datetime | None = None
 
 
 class ConversationTurn(BaseModel):

@@ -36,6 +36,8 @@ class PaperDownloadCoordinator:
         engine: str = "academic_oa",
         timeout: int = 30,
         max_workers: int = 3,
+        download_cancel=None,
+        locators=None,
     ) -> None:
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
             raise ValueError("timeout must be a positive integer")
@@ -48,6 +50,8 @@ class PaperDownloadCoordinator:
         self.output_dir = output
         self.engine = engine.strip() or "academic_oa"
         self.timeout = timeout
+        self.download_cancel = download_cancel
+        self.locators = locators or {}
         self.max_workers = max(1, int(max_workers))
         self.paper_repository = PaperRepository(session)
         self.file_repository = FileRepository(session)
@@ -123,6 +127,9 @@ class PaperDownloadCoordinator:
 
         network_results: Dict[str, Dict[str, Any]] = {}
         if pending:
+            if self.download_cancel is not None:
+                # Ingestion owns a dedicated session. Release DB locks during network I/O.
+                self.session.commit()
             workers = min(self.max_workers, len(pending))
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 futures = {
@@ -195,6 +202,15 @@ class PaperDownloadCoordinator:
         return results
 
     def _invoke_download(self, payload: Dict[str, Any]) -> Mapping[str, Any]:
+        if self._metadata_input and self.download_cancel is not None:
+            from .bounded_download import download_one
+            # Discovery can have a direct PDF URL even if the persisted ID is a DOI.
+            source = self.locators.get(payload["paper_id"], {})
+            for field in ("pdf_url", "url"):
+                if source.get(field):
+                    payload[field] = source[field]
+            return download_one(payload, output_dir=self.output_dir, engine=self.engine,
+                                timeout=self.timeout, cancelled=self.download_cancel)
         value: Any = payload if self._metadata_input else payload["title"]
         return self.download_function(
             value,

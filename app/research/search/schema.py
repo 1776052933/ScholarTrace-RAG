@@ -107,6 +107,8 @@ class SearchInput(BaseModel):
     need_decompose: bool = False
     reason: str = ""
     sub_queries: List[SearchSubQuery] = Field(min_length=1)
+    publication_date_from: str | None = None
+    publication_date_to: str | None = None
 
 
 class SearchTask(SearchQuery):

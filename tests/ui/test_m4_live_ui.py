@@ -28,10 +28,11 @@ def test_live_candidate_selection_reuses_durable_ingestion():
     app.session_state["last_workflow_job_id"] = source_id
     app.run(timeout=25)
     assert not app.exception
-    assert any(widget.label == "候选论文" for widget in app.multiselect)
-    assert any(widget.label == "论文库" for widget in app.multiselect)
+    assert any(widget.label == "已选论文" for widget in app.multiselect)
+    assert app.button(key="nav_library").label == "我的论文库"
+    app.multiselect(key=f"select_papers_{source_id}").set_value([p["paper_id"] for p in result["stages"]["ranking_agent"]["result"]["papers"][:2]]).run(timeout=25)
 
-    next(button for button in app.button if button.label == "下载并建立论文库").click()
+    next(button for button in app.button if button.label == "下载并入库").click()
     app.run(timeout=25)
     assert not app.exception
     ingestion_id = app.session_state["last_ingestion_job_id"]

@@ -3,6 +3,8 @@ API_key/API_key.json
 .env
 .env.*
 !.env.example
+**/private/research_models.json
+**/private/.research-models-*
 
 # Python and editor files
 __pycache__/
@@ -16,6 +18,7 @@ __pycache__/
 # Runtime data and generated artifacts
 data/
 /papers/
+/models/
 logs/
 output/
 tmp/

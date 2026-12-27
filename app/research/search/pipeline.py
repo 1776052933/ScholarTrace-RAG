@@ -11,7 +11,6 @@ from .planner import SearchPlanner
 from .reflector import SearchReflector
 from .schema import Reflection, SearchAgentResult, SearchInput, SearchIteration, SearchPlan, SearchResult
 from .searcher import PaperSearcher, SearchTool, to_internal_paper
-from .tools import ArxivTool, GoogleScholarTool, OpenAlexTool
 
 
 logger = logging.getLogger(__name__)
@@ -41,23 +40,11 @@ class SearchAgent:
             raise ValueError("max_rounds must be at least 1")
         if searcher is not None and tools is not None:
             raise ValueError("pass either searcher or tools, not both")
-        if tools is None and searcher is None:
-            tools = {
-                "google_scholar": GoogleScholarTool(
-                    self.config.serpapi_api_key,
-                    self.config.request_timeout_seconds,
-                ),
-                "arxiv": ArxivTool(self.config.request_timeout_seconds),
-                "openalex": OpenAlexTool(
-                    self.config.openalex_mailto,
-                    self.config.request_timeout_seconds,
-                    self.config.openalex_api_key,
-                ),
-            }
         self.planner = planner or SearchPlanner(self.config)
         self.searcher = searcher or PaperSearcher(
             tools,
             results_per_query=self.config.results_per_task,
+            config=self.config,
         )
         self.evaluator = evaluator or SearchEvaluator(self.config)
         self.reflector = reflector or SearchReflector(use_llm=self.config.use_llm)
@@ -80,7 +67,8 @@ class SearchAgent:
             pending_plan = None
             search_result = self.searcher.search(
                 strategy,
-                publication_date_to=getattr(search_input, "publication_date_to", None),
+                publication_date_from=search_input.publication_date_from,
+                publication_date_to=search_input.publication_date_to,
             )
             found = [to_internal_paper(paper) for paper in search_result.papers]
             new_count = self.memory.add_papers(found)

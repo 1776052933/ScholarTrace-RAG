@@ -5,27 +5,32 @@ redelivered message cannot create duplicate work or lose a completed paper.
 """
 from __future__ import annotations
 
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 import json
 import logging
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from typing import Any, Callable
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.api.schemas import IngestionRequest, JobSnapshot
-from app.services.jobs import JobStore, _safe_message
+from app.services.jobs import JobStore, _safe_message, lock_job
+from app.services.questions import QuestionService
+from app.services.research_models import ResearchModelError, SelectedResearchModel
 from app.storage.models import ResearchJobModel, utc_now
 from app.papers.database import DatabaseManager
+from app.papers.models import PaperModel
+from rag_reader.errors import IndexCompatibilityError, RAGRetrievalError
 
 
 logger = logging.getLogger(__name__)
 MAX_PAPER_ATTEMPTS = 3
+INGESTION_PROGRESS = {"download": 0.15, "waiting_parse": 0.35, "waiting_index": 0.65, "parse": 0.45, "ingest": 0.45, "index": 0.8, "guide": 0.93}
 
 
 class IngestionConflictError(ValueError):
@@ -53,6 +58,7 @@ class IngestionJobService:
         self.literature_factory = literature_factory or self._literature_service
         self.reader_factory = reader_factory or self._rag_reader
         self._lease_started_at = None
+        self._progress_lock = Lock()
 
     @staticmethod
     def _dispatch_celery(job_id: str) -> None:
@@ -72,17 +78,34 @@ class IngestionJobService:
         return RAGReader(vector_store=store, settings=settings)
 
     @staticmethod
+    def preflight_index() -> None:
+        from rag_reader.config import RAGSettings
+        from rag_reader.store_factory import create_vector_store
+
+        settings = RAGSettings.from_env()
+        if settings.vector_backend != "milvus":
+            return
+        try:
+            create_vector_store(settings).preflight_ingestion(model_name=settings.embedding_model)
+        except IndexCompatibilityError:
+            raise
+        except Exception as exc:
+            raise RAGRetrievalError("暂时无法检查 Milvus 索引，请确认 Milvus 已启动后重试。") from exc
+
+    @staticmethod
     def _candidates(source: ResearchJobModel) -> dict[str, dict[str, Any]]:
-        if source.job_type != "research" or source.status != "completed" or not isinstance(source.result, dict):
+        if (source.job_type != "research" or source.status not in {"completed", "partial_success", "failed"}
+                or not isinstance(source.result, dict)):
             raise IngestionConflictError("请先完成候选论文检索任务。")
         ranking = (source.result.get("stages") or {}).get("ranking_agent") or {}
         papers = (ranking.get("result") or {}).get("papers") or []
         return {str(item["paper_id"]): item for item in papers
                 if isinstance(item, dict) and item.get("paper_id")}
 
-    def create(self, request: IngestionRequest) -> JobSnapshot:
+    def create(self, request: IngestionRequest, *, index_checked: bool = False,
+               uploaded_digest: str | None = None) -> JobSnapshot:
         with self.database.get_session() as session:
-            source = session.get(ResearchJobModel, request.discovery_job_id)
+            source = lock_job(session, request.discovery_job_id)
             if source is None:
                 raise KeyError(request.discovery_job_id)
             candidates = self._candidates(source)
@@ -91,6 +114,7 @@ class IngestionJobService:
             rank = {paper_id: index for index, paper_id in enumerate(candidates)}
             selected = sorted(request.paper_ids, key=rank.__getitem__)
             identity = json.dumps({
+                **({"uploaded_digest": uploaded_digest} if uploaded_digest else {}),
                 "discovery_job_id": source.job_id,
                 "paper_ids": sorted(selected),
                 "download_engine": request.download_engine,
@@ -98,6 +122,8 @@ class IngestionJobService:
             }, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
             job_id = sha256(identity.encode("utf-8")).hexdigest()[:32]
             existing = session.get(ResearchJobModel, job_id)
+            if not index_checked and (existing is None or existing.status == "queued"):
+                self.preflight_index()
             if existing is None:
                 row = ResearchJobModel(
                     job_id=job_id, job_type="ingestion", query=source.query,
@@ -130,23 +156,28 @@ class IngestionJobService:
 
     def retry(self, job_id: str) -> JobSnapshot:
         with self.database.get_session() as session:
-            row = session.get(ResearchJobModel, job_id)
+            row = lock_job(session, job_id)
             if row is None or row.job_type != "ingestion":
                 raise KeyError(job_id)
             if row.status == "queued":
+                self.preflight_index()
                 dispatch = True
             elif row.status in {"failed", "partial_success", "interrupted", "cancelled"} and row.retryable:
                 result = deepcopy(row.result or {})
                 changed = False
                 for item in result.get("papers") or []:
                     if item["status"] != "completed" and item.get("attempts", 0) < MAX_PAPER_ATTEMPTS:
-                        item.update(status="queued", error=None)
+                        item.update(status="queued", stage="queued", error=None)
+                        for key in ("ingestion_started_at", "ingestion_finished_at", "elapsed_seconds"):
+                            item.pop(key, None)
                         changed = True
                 if not changed:
                     raise IngestionConflictError("没有可重试的论文。")
+                self.preflight_index()
                 row.result = result
                 row.status = "queued"
                 row.stage = "queued"
+                row.progress = 0
                 row.error = None
                 row.finished_at = None
                 row.updated_at = utc_now()
@@ -160,7 +191,7 @@ class IngestionJobService:
 
     def cancel(self, job_id: str) -> JobSnapshot:
         with self.database.get_session() as session:
-            row = session.get(ResearchJobModel, job_id)
+            row = lock_job(session, job_id)
             if row is None or row.job_type != "ingestion":
                 raise KeyError(job_id)
             if row.status == "queued":
@@ -172,8 +203,8 @@ class IngestionJobService:
         return self.store.get(job_id)
 
     def _update(self, job_id: str, mutate: Callable[[ResearchJobModel, dict[str, Any]], None]) -> JobSnapshot:
-        with self.database.get_session() as session:
-            row = session.get(ResearchJobModel, job_id)
+        with self._progress_lock, self.database.get_session() as session:
+            row = lock_job(session, job_id)
             if row is None:
                 raise KeyError(job_id)
             if self._lease_started_at is not None and (
@@ -219,13 +250,7 @@ class IngestionJobService:
         heartbeat.start()
         try:
             options = self._options(job_id)
-            source = self._source_candidates(options["discovery_job_id"])
-            literature = self.literature_factory()
-            reader = self.reader_factory()
-            papers_dir = self.data_root / "papers"
-            text_dir = papers_dir / "text"
-            papers_dir.mkdir(parents=True, exist_ok=True)
-            text_dir.mkdir(parents=True, exist_ok=True)
+            source, scores, force_reindex = self._source_candidates(options["discovery_job_id"])
             snapshot = self.store.get(job_id)
             paper_states = {item["paper_id"]: item for item in (snapshot.result or {})["papers"]}
             pending_ids = [paper_id for paper_id in options["paper_ids"]
@@ -233,107 +258,30 @@ class IngestionJobService:
                            and paper_states[paper_id].get("attempts", 0) < MAX_PAPER_ATTEMPTS]
             if snapshot.status == "cancelling" or not pending_ids:
                 return self._finish(job_id)
-            # The download coordinator already has a bounded thread pool. Passing
-            # all selected papers together lets it overlap network I/O while its
-            # database writes remain on the worker thread. Parsing, embedding and
-            # vector writes below deliberately stay single-writer.
-            def mark_downloads(row: ResearchJobModel, result: dict[str, Any]) -> None:
-                for paper_id in pending_ids:
-                    self._set_paper(row, result, paper_id, status="running", stage="download",
-                                    attempts_delta=1, error=None)
-
-            self._update(job_id, mark_downloads)
-            if self.store.get(job_id).status == "cancelling":
-                return self._finish(job_id)
-
-            def prepare(ids: list[str]) -> tuple[dict[str, Any], dict[str, str]]:
-                resources = literature.prepare_for_reader(
-                    {"papers": [source[paper_id] for paper_id in ids]}, target_count=len(ids),
-                    output_dir=str(papers_dir), engine=options["download_engine"],
-                    timeout=options["download_timeout"], retry_failed=True,
-                )
-                available = {resource.paper.paper_id: resource for resource in resources}
-                errors = {str(item["paper_id"]): str(item.get("error") or "PDF 不可用")
-                          for item in literature.last_download_results if not item.get("success")
-                          and item.get("paper_id")}
-                return available, errors
-
+            guides = QuestionService(self.database, self.data_root)
+            profile, guide_error = None, None
             try:
-                available, download_errors = prepare(pending_ids)
-            except Exception:
-                # A batch-level error must not prevent unrelated papers from
-                # finishing. Retry preparation one paper at a time to isolate it.
-                logger.exception("Batch selected-paper preparation failed: job=%s", job_id)
-                available, download_errors = {}, {}
-                for paper_id in pending_ids:
-                    if self.store.get(job_id).status == "cancelling":
-                        break
-                    try:
-                        resources, errors = prepare([paper_id])
-                        available.update(resources)
-                        download_errors.update(errors)
-                    except Exception as exc:
-                        download_errors[paper_id] = _safe_message(f"{type(exc).__name__}: {exc}")
-
-            prefetch_ids = [paper_id for paper_id in pending_ids if paper_id in available]
-            prefetch = (len(prefetch_ids) > 1 and callable(getattr(reader, "prepare_paper", None))
-                        and callable(getattr(reader, "ingest_prepared", None)))
-            executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="paper-parse") if prefetch else None
-            futures: dict[str, Future] = {}
-            next_index = 0
-
-            def schedule_next() -> None:
-                nonlocal next_index
-                if executor is not None and next_index < len(prefetch_ids):
-                    paper_id = prefetch_ids[next_index]
-                    futures[paper_id] = executor.submit(reader.prepare_paper, available[paper_id])
-                    next_index += 1
-
-            schedule_next()
-            try:
-                for paper_id in pending_ids:
-                    if self.store.get(job_id).status == "cancelling":
-                        break
-                    try:
-                        resource = available.get(paper_id)
-                        if resource is None:
-                            raise RuntimeError("下载失败：" + download_errors.get(paper_id, "未获得可用 PDF"))
-                        self._update(job_id, lambda row, result, pid=paper_id: self._set_paper(
-                            row, result, pid, status="running", stage="ingest",
-                        ))
-                        if executor is not None:
-                            try:
-                                prepared = futures.pop(paper_id).result()
-                            except Exception:
-                                schedule_next()
-                                raise
-                            if self.store.get(job_id).status == "cancelling":
-                                break
-                            schedule_next()  # overlap the next PDF parse with this paper's embedding
-                            outcome = literature.ingest_into_reader(
-                                [resource], reader, text_output_dir=str(text_dir),
-                                prepared_by_id={paper_id: prepared},
-                            )
-                        else:
-                            outcome = literature.ingest_into_reader(
-                                [resource], reader, text_output_dir=str(text_dir),
-                            )
-                        first = next((item for item in outcome if item.get("paper_id") == paper_id), None)
-                        if not first or not first.get("success"):
-                            raise RuntimeError(str((first or {}).get("error") or "解析或向量入库失败"))
-                        self._update(job_id, lambda row, result, pid=paper_id, item=first: self._set_paper(
-                            row, result, pid, status="completed", stage="ingest",
-                            error=None, chunk_count=int(item.get("chunk_count") or 0),
-                        ))
-                    except Exception as exc:
-                        logger.exception("Selected-paper ingestion failed: job=%s paper=%s", job_id, paper_id)
-                        self._update(job_id, lambda row, result, pid=paper_id, message=exc: self._set_paper(
-                            row, result, pid, status="failed", stage="failed",
-                            error=_safe_message(f"{type(message).__name__}: {message}"),
-                        ))
-            finally:
-                if executor is not None:
-                    executor.shutdown(wait=True, cancel_futures=True)
+                profile = guides.research_guide_profile(options["discovery_job_id"])
+            except ResearchModelError as exc:
+                guide_error = str(exc)
+            reader = self.reader_factory()
+            if not force_reindex:
+                reusable = self._indexed_papers(reader, pending_ids)
+                if reusable:
+                    for paper_id in pending_ids:
+                        if paper_id in reusable:
+                            self._complete_paper(job_id, paper_id, guides, profile, guide_error,
+                                                 stage="completed", reused=True)
+                        if self.store.get(job_id).status == "cancelling":
+                            return self._finish(job_id)
+                    pending_ids = [paper_id for paper_id in pending_ids if paper_id not in reusable]
+                    if not pending_ids or self.store.get(job_id).status == "cancelling":
+                        return self._finish(job_id)
+            preflight = getattr(reader, "preflight_ingestion", None)
+            if callable(preflight):
+                preflight()
+            self._process_papers(job_id, pending_ids, source, scores, options, reader,
+                                 guides, profile, guide_error)
             return self._finish(job_id)
         except LostIngestionLease:
             return self.store.get(job_id)
@@ -344,6 +292,126 @@ class IngestionJobService:
             stop.set()
             heartbeat.join(timeout=2)
 
+    def _process_papers(self, job_id, pending_ids, source, scores, options, reader,
+                        guides, profile, guide_error):
+        """Bound in-flight documents while overlapping network, parsing and one index writer."""
+        from app.papers.service import LiteratureService
+
+        papers_dir = self.data_root / "papers"
+        text_dir = papers_dir / "text"
+        text_dir.mkdir(parents=True, exist_ok=True)
+        split = callable(getattr(reader, "prepare_paper", None)) and callable(
+            getattr(reader, "ingest_prepared", None))
+        cancelled = Event()
+
+        def mark(pid, stage, error=None):
+            self._update(job_id, lambda row, result: self._set_paper(
+                row, result, pid, status="failed" if error else "running",
+                stage=stage, attempts_delta=int(stage == "download" and not error), error=error))
+
+        def download(pid):
+            # Each network worker owns its sessions and its own result buffer.
+            service = self.literature_factory()
+            if isinstance(service, LiteratureService):
+                service.download_cancel = cancelled
+                service.locators = {pid: source[pid]}
+            resources = service.prepare_for_reader(
+                {"papers": [source[pid]]}, scores=scores, target_count=1,
+                output_dir=str(papers_dir), engine=options["download_engine"],
+                timeout=options["download_timeout"], retry_failed=True)
+            resource = next((r for r in resources if r.paper.paper_id == pid), None)
+            if not resource:
+                message = next((item.get("error") for item in service.last_download_results
+                                if item.get("paper_id") == pid), None)
+                raise RuntimeError(message or "未获得可用 PDF")
+            return service, resource
+
+        def parse(pid, pair):
+            if cancelled.is_set():
+                return None
+            service, resource = pair
+            mark(pid, "parse")
+            return service, resource, {pid: reader.prepare_paper(resource)}
+
+        def index(pid, prepared):
+            if cancelled.is_set():
+                return
+            service, resource, by_id = prepared
+            stage = "index" if split else "ingest"
+            mark(pid, stage)
+            outcome = service.ingest_into_reader([resource], reader, text_output_dir=str(text_dir),
+                                                 prepared_by_id=by_id)
+            first = next((item for item in outcome if item.get("paper_id") == pid), None)
+            if not first or not first.get("success"):
+                raise RuntimeError(str((first or {}).get("error") or "解析或向量入库失败"))
+            self._complete_paper(job_id, pid, guides, profile, guide_error,
+                                 stage=stage, chunk_count=int(first.get("chunk_count") or 0))
+
+        remaining = iter(pending_ids)
+        active = {}
+        with (ThreadPoolExecutor(3, thread_name_prefix="download") as network,
+              ThreadPoolExecutor(1, thread_name_prefix="parse") as parser,
+              ThreadPoolExecutor(1, thread_name_prefix="index") as writer):
+            try:
+                while True:
+                    snapshot = self.store.get(job_id)
+                    if snapshot.status != "running":
+                        break
+                    while len(active) < 3 and (pid := next(remaining, None)) is not None:
+                        mark(pid, "download")
+                        active[network.submit(download, pid)] = (pid, "download")
+                    if not active:
+                        break
+                    ready, _ = wait(active, timeout=0.4, return_when=FIRST_COMPLETED)
+                    if not ready or self.store.get(job_id).status != "running":
+                        continue
+                    for future in [f for f in active if f in ready]:
+                        pid, stage = active.pop(future)
+                        try:
+                            result = future.result()
+                            if stage == "download" and split:
+                                mark(pid, "waiting_parse")
+                                active[parser.submit(parse, pid, result)] = (pid, "parse")
+                            elif stage != "index":
+                                if split:
+                                    mark(pid, "waiting_index")
+                                prepared = result if split else (*result, None)
+                                active[writer.submit(index, pid, prepared)] = (pid, "index")
+                        except LostIngestionLease:
+                            raise
+                        except Exception as exc:
+                            logger.exception("Ingestion failed: job=%s paper=%s stage=%s", job_id, pid, stage)
+                            prefix = "下载失败：" if stage == "download" else "入库失败："
+                            mark(pid, stage, _safe_message(prefix + str(exc)))
+            finally:
+                cancelled.set()
+                for future in active:
+                    future.cancel()
+
+    def _complete_paper(self, job_id: str, paper_id: str, guides: QuestionService,
+                        profile: SelectedResearchModel | None, guide_error: str | None, *,
+                        stage: str, reused: bool = False, chunk_count: int | None = None) -> None:
+        guide_status = "failed" if guide_error else "skipped"
+        if profile and self.store.get(job_id).status != "cancelling":
+            def mark_guide(row: ResearchJobModel, result: dict[str, Any]) -> None:
+                item = self._set_paper(row, result, paper_id, status="running", stage="guide", chunk_count=chunk_count)
+                item["guide_status"] = "running"
+
+            self._update(job_id, mark_guide)
+            try:
+                guides.save_ingestion_guide(paper_id, profile)
+                guide_status = "completed"
+            except Exception as exc:
+                logger.warning("Reading guide failed: job=%s paper=%s type=%s", job_id, paper_id, type(exc).__name__)
+                guide_status = "failed"
+                guide_error = "导读生成失败，请检查本次检索模型服务。"
+
+        def finish_paper(row: ResearchJobModel, result: dict[str, Any]) -> None:
+            item = self._set_paper(row, result, paper_id, status="completed", stage=stage, chunk_count=chunk_count)
+            item.update(reused=reused, guide_status=guide_status, guide_error=guide_error)
+
+        self._update(job_id, finish_paper)
+
     def _options(self, job_id: str) -> dict[str, Any]:
         with self.database.get_session() as session:
             row = session.get(ResearchJobModel, job_id)
@@ -351,26 +419,61 @@ class IngestionJobService:
                 raise KeyError(job_id)
             return dict(row.options)
 
-    def _source_candidates(self, source_id: str) -> dict[str, dict[str, Any]]:
+    def _source_candidates(self, source_id: str) -> tuple[dict[str, dict[str, Any]], dict[str, Any], bool]:
         with self.database.get_session() as session:
             row = session.get(ResearchJobModel, source_id)
             if row is None:
                 raise KeyError(source_id)
-            return self._candidates(row)
+            candidates = self._candidates(row)
+            ranking = (row.result["stages"].get("ranking_agent") or {}).get("result") or {}
+            return candidates, ranking.get("scores") or {}, (row.options or {}).get("source") == "local_library"
+
+    def _indexed_papers(self, reader: Any, paper_ids: list[str]) -> set[str]:
+        store = getattr(reader, "vector_store", None)
+        has_paper = getattr(store, "has_paper", None)
+        if not callable(has_paper):
+            return set()
+        scope = getattr(store, "index_scope", None)
+        with self.database.get_session() as session:
+            papers = session.scalars(select(PaperModel).where(PaperModel.paper_id.in_(paper_ids)))
+            candidates = [
+                paper.paper_id for paper in papers
+                if paper.embedding_status.casefold() == "completed"
+                and (not scope or (paper.index_signature or "").startswith(scope + ":"))
+            ]
+        return {paper_id for paper_id in candidates if has_paper(paper_id)}
 
     @staticmethod
     def _set_paper(row: ResearchJobModel, result: dict[str, Any], paper_id: str, *,
                    status: str, stage: str, attempts_delta: int = 0,
-                   error: str | None = None, chunk_count: int | None = None) -> None:
+                   error: str | None = None, chunk_count: int | None = None) -> dict[str, Any]:
         item = next(entry for entry in result["papers"] if entry["paper_id"] == paper_id)
+        if attempts_delta or (status == "running" and not item.get("ingestion_started_at")):
+            item["ingestion_started_at"] = utc_now().isoformat()
+            item.pop("ingestion_finished_at", None)
+            item.pop("elapsed_seconds", None)
         item["status"] = status
+        item["stage"] = stage
         item["attempts"] += attempts_delta
         item["error"] = error
         if chunk_count is not None:
             item["chunk_count"] = chunk_count
-        row.stage = stage
-        completed = sum(entry["status"] in {"completed", "failed"} for entry in result["papers"])
-        row.progress = min(99, int(100 * completed / len(result["papers"])))
+        if status in {"completed", "failed"}:
+            IngestionJobService._finish_paper_time(item)
+        work = [entry for entry in result["papers"] if not entry.get("reused")]
+        completed = sum(entry["status"] in {"completed", "failed"} for entry in work)
+        active = [entry["stage"] for entry in work if entry["status"] == "running"]
+        row.stage = max(active, key=lambda name: INGESTION_PROGRESS.get(name, 0), default=stage)
+        in_progress = sum(INGESTION_PROGRESS.get(name, 0) for name in active)
+        row.progress = min(99, int(100 * (completed + in_progress) / max(1, len(work))))
+        return item
+
+    @staticmethod
+    def _finish_paper_time(item: dict[str, Any]) -> None:
+        if started := item.get("ingestion_started_at"):
+            finished = utc_now()
+            item["ingestion_finished_at"] = finished.isoformat()
+            item["elapsed_seconds"] = max(0, (finished - datetime.fromisoformat(started)).total_seconds())
 
     @staticmethod
     def _fail_job(row: ResearchJobModel, result: dict[str, Any], exc: Exception) -> None:
@@ -380,8 +483,9 @@ class IngestionJobService:
         row.retryable = True
         row.finished_at = utc_now()
         for item in result.get("papers") or []:
-            if item["status"] == "running":
+            if item["status"] in {"running", "queued"}:
                 item.update(status="failed", error=row.error)
+                IngestionJobService._finish_paper_time(item)
 
     def _finish(self, job_id: str) -> JobSnapshot:
         def finish(row: ResearchJobModel, result: dict[str, Any]) -> None:
@@ -390,6 +494,7 @@ class IngestionJobService:
                 row.status = row.stage = "cancelled"
                 for item in papers:
                     if item["status"] == "running":
+                        self._finish_paper_time(item)
                         item["status"] = "queued"
             else:
                 done = sum(item["status"] == "completed" for item in papers)

@@ -3,6 +3,8 @@
 !.env.example
 .git
 API_key/API_key.json
+**/private/research_models.json
+**/private/.research-models-*
 __pycache__
 .pytest_cache
 data
@@ -15,3 +17,13 @@ evaluation/runs
 *.sqlite3
 *.db
 *.log
+.idea
+.vscode
+models
+output
+logs
+*.docx
+download_history.json
+full_result.json
+result.json
+*.sqlite3-*

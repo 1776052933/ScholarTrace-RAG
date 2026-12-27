@@ -125,7 +125,7 @@ def _optional_iso_date(value: Optional[str]) -> Optional[str]:
     try:
         return date.fromisoformat(raw).isoformat()
     except ValueError as exc:
-        raise ValueError("publication_date_to must use YYYY-MM-DD format") from exc
+        raise ValueError("日期须使用 YYYY-MM-DD 格式") from exc
 
 
 def _subquery_type(query: str) -> str:

@@ -5,36 +5,29 @@ import os
 import json
 from dataclasses import asdict, dataclass
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
-
-from app.api.schemas import ResearchOptions
-from pydantic import ValidationError
 
 
 @dataclass(frozen=True)
 class RunOptions:
     query: str
-    max_papers: int = 3
     max_search_rounds: int = 1
-    download_papers: bool = True
-    enable_rag: bool = True
-    summarize: bool = True
-    extract_knowledge: bool = True
-    question: str | None = None
     use_query_llm: bool = True
+    research_model_id: str | None = None
+    research_model_name: str | None = None
     enable_citation_tracking: bool = True
+    publication_date_from: str | None = None
     publication_date_to: str | None = None
-    download_engine: str = "academic_oa"
-    download_timeout: int = 30
-    retry_failed_downloads: bool = False
+    max_search_results: int | None = None
 
 
 class WorkflowRunError(RuntimeError):
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, *, turn_id: str | None = None) -> None:
         super().__init__(message)
         self.log_path = None
+        self.turn_id = turn_id
 
 
 def _base_url() -> str:
@@ -63,18 +56,38 @@ def api_status() -> dict[str, Any]:
     try:
         status = _request("GET", "/api/v1/health", timeout=2.0)
     except WorkflowRunError:
-        return {"connected": False, "database": False, "database_backend": "", "database_name": "", "deepseek": False, "serpapi": False, "openalex": False}
-    result = {name: bool(status.get(name)) for name in ("connected", "database", "deepseek", "serpapi", "openalex")}
+        status = {}
+    result = {name: bool(status.get(name)) for name in (
+        "connected", "database", "deepseek", "serpapi", "openalex", "pubmed", "acl_anthology", "semantic_scholar",
+    )}
     result["database_backend"] = str(status.get("database_backend") or "")
     result["database_name"] = str(status.get("database_name") or "")
     return result
 
 
+def research_models() -> dict[str, Any]:
+    return _request("GET", "/api/v1/research-models", timeout=3.0)
+
+
+def check_research_model(model_id: str) -> dict[str, Any]:
+    return _request("POST", f"/api/v1/research-models/{model_id}/check", timeout=10.0)
+
+
+def available_research_models(model_id: str, *, api_key: str = "", refresh: bool = False) -> dict[str, Any]:
+    payload: dict[str, bool | str] = {"refresh": refresh}
+    if api_key:
+        payload["api_key"] = api_key
+    return _request("POST", f"/api/v1/research-models/{model_id}/available-models", payload=payload, timeout=15.0)
+
+
+def save_research_model(model_id: str, fields: dict[str, str]) -> dict[str, Any]:
+    return _request("PUT", f"/api/v1/research-models/{model_id}", payload=fields, timeout=10.0)
+
+
 def start_workflow(options: RunOptions) -> str:
-    try:
-        payload = ResearchOptions.model_validate(asdict(options)).model_dump(mode="json")
-    except ValidationError as exc:
-        raise WorkflowRunError(str(exc)) from exc
+    payload = asdict(options)
+    if options.max_search_results is None:
+        payload.pop("max_search_results")
     snapshot = _request("POST", "/api/v1/jobs", payload=payload)
     return str(snapshot["job_id"])
 
@@ -87,8 +100,20 @@ def cancel_workflow(job_id: str) -> dict[str, Any]:
     return dict(_request("POST", f"/api/v1/jobs/{job_id}/cancel"))
 
 
-def recent_workflows(limit: int = 10) -> list[dict[str, Any]]:
-    return list(_request("GET", f"/api/v1/jobs?limit={limit}"))
+def search_history(*, limit: int, offset: int) -> dict[str, Any]:
+    return dict(_request("GET", f"/api/v1/search-history?limit={limit}&offset={offset}"))
+
+
+def delete_search_history(job_id: str) -> None:
+    _request("DELETE", f"/api/v1/search-history/{job_id}")
+
+
+def research_view(job_id: str) -> dict[str, Any]:
+    return dict(_request("GET", f"/api/v1/jobs/{job_id}/view"))
+
+
+def stored_reading_guide(paper_id: str) -> dict[str, Any] | None:
+    return _request("GET", f"/api/v1/reading-guide?{urlencode({'paper_id': paper_id})}")
 
 
 def start_selected_ingestion(
@@ -107,17 +132,26 @@ def retry_selected_ingestion(job_id: str) -> dict[str, Any]:
     return dict(_request("POST", f"/api/v1/ingestions/{job_id}/retry"))
 
 
-def paper_library(limit: int = 200) -> list[dict[str, Any]]:
-    return list(_request("GET", f"/api/v1/papers?limit={limit}"))
+def paper_library(limit: int | None = None) -> list[dict[str, Any]]:
+    papers = []
+    while limit is None or len(papers) < limit:
+        size = 500 if limit is None else min(500, limit - len(papers))
+        page = _request("GET", f"/api/v1/papers?recent_first=true&limit={size}&offset={len(papers)}")
+        if not page or (papers and page[0]["paper_id"] == papers[0]["paper_id"]):
+            break
+        papers.extend(page)
+        if len(page) < size:
+            break
+    return papers
 
 
 def upload_pdf(filename: str, data: bytes, title: str, collection_id: str | None = None,
-               paper_id: str | None = None) -> dict[str, Any]:
+               paper_id: str | None = None, *, recovery_job_id: str | None = None) -> dict[str, Any]:
     try:
         with httpx.Client(base_url=_base_url(), timeout=httpx.Timeout(120.0, connect=10.0)) as client:
             response = client.post("/api/v1/papers/upload", files={"file": (filename, data, "application/pdf")},
                                    data={"title": title, "collection_id": collection_id or "",
-                                         "paper_id": paper_id or ""})
+                                         "paper_id": paper_id or "", "recovery_job_id": recovery_job_id or ""})
             response.raise_for_status()
             return dict(response.json())
     except httpx.HTTPStatusError as exc:
@@ -167,7 +201,7 @@ def paper_page_preview(paper_id: str, page: int, excerpt: str) -> tuple[bytes, i
 
 
 def reindex_paper(paper_id: str) -> dict[str, Any]:
-    return dict(_request("POST", f"/api/v1/papers/{paper_id}/reindex"))
+    return dict(_request("POST", f"/api/v1/papers/{quote(paper_id, safe='')}/reindex"))
 
 
 def delete_uploaded_paper(paper_id: str) -> None:
@@ -195,7 +229,7 @@ def add_collection_paper(collection_id: str, paper_id: str) -> dict[str, Any]:
 
 
 def remove_collection_paper(collection_id: str, paper_id: str) -> dict[str, Any]:
-    return dict(_request("DELETE", f"/api/v1/collections/{collection_id}/papers/{paper_id}"))
+    return dict(_request("DELETE", f"/api/v1/collections/{collection_id}/papers/{quote(paper_id, safe='')}"))
 
 
 def ask_multiple_papers(paper_ids: list[str], question: str) -> dict[str, Any]:
@@ -221,12 +255,17 @@ def ask_paper_question(paper_id: str, question: str, *, deepseek_api_key: str | 
     return dict(response["answer"])
 
 
-def create_conversation(paper_ids: list[str]) -> dict[str, Any]:
-    return dict(_request("POST", "/api/v1/conversations", payload={"paper_ids": paper_ids}))
+def create_conversation(paper_ids: list[str], *, title: str | None = None, auto_title: bool = False) -> dict[str, Any]:
+    payload: dict[str, Any] = {"paper_ids": paper_ids}
+    if title:
+        payload["title"] = title
+    if auto_title:
+        payload["auto_title"] = True
+    return dict(_request("POST", "/api/v1/conversations", payload=payload))
 
 
-def recent_conversations(paper_ids: list[str]) -> list[dict[str, Any]]:
-    query = urlencode([("paper_id", value) for value in paper_ids])
+def recent_conversations(paper_ids: list[str], *, limit: int = 20, offset: int = 0) -> list[dict[str, Any]]:
+    query = urlencode([("paper_id", value) for value in paper_ids] + [("limit", str(limit)), ("offset", str(offset))])
     return list(_request("GET", f"/api/v1/conversations?{query}"))
 
 
@@ -235,14 +274,35 @@ def get_conversation(conversation_id: str, *, before: int | None = None) -> dict
     return dict(_request("GET", f"/api/v1/conversations/{conversation_id}{suffix}"))
 
 
-def stream_conversation(conversation_id: str, question: str):
+def conversation_paper_activity(paper_ids: list[str]) -> dict[str, str]:
+    return dict(_request("POST", "/api/v1/conversations/paper-activity", payload={"paper_ids": paper_ids}))
+
+
+def rename_conversation(conversation_id: str, title: str) -> None:
+    _request("PATCH", f"/api/v1/conversations/{conversation_id}", payload={"title": title})
+
+
+def delete_conversation(conversation_id: str) -> None:
+    _request("DELETE", f"/api/v1/conversations/{conversation_id}")
+
+
+def answer_models() -> list[dict[str, str]]:
+    return list(_request("GET", "/api/v1/answer-models"))
+
+
+def stream_conversation(conversation_id: str, question: str, *, answer_mode: str = "standard",
+                        model_id: str | None = None):
     """Consume POST SSE as it arrives; a missing final done event is a failed exchange."""
     done = False
     try:
         timeout = httpx.Timeout(240.0, connect=10.0)
+        payload = {"question": question, "answer_mode": answer_mode}
+        if model_id:
+            payload["model_id"] = model_id
         with httpx.Client(base_url=_base_url(), timeout=timeout) as client:
             with client.stream("POST", f"/api/v1/conversations/{conversation_id}/messages/stream",
-                               json={"question": question}, headers={"Accept": "text/event-stream"}) as response:
+                               json=payload,
+                               headers={"Accept": "text/event-stream"}) as response:
                 if response.is_error:
                     response.read()
                     try:
@@ -262,7 +322,8 @@ def stream_conversation(conversation_id: str, question: str):
                             if not isinstance(payload, dict):
                                 raise ValueError("invalid SSE event payload")
                             if event == "error":
-                                raise WorkflowRunError(str(payload.get("message") or "回答生成失败"))
+                                raise WorkflowRunError(str(payload.get("message") or "回答生成失败"),
+                                                       turn_id=payload.get("turn_id"))
                             done = event == "done"
                             yield {"event": event, "data": payload}
                             if done:

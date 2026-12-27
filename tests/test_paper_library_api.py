@@ -32,6 +32,27 @@ def _app(tmp_path: Path, monkeypatch):
     return app, url
 
 
+def test_library_paging_metadata_and_doi_actions(tmp_path, monkeypatch):
+    app, _ = _app(tmp_path, monkeypatch)
+    pid = "doi:10.18653/v1/2024.acl-long.585"
+    with app.state.database.get_session() as session:
+        session.add_all([PaperModel(paper_id=pid, title="First", doi=pid[4:], venue="ACL"),
+                         PaperModel(paper_id="unindexed", title="Second")])
+        session.commit()
+    with TestClient(app) as client:
+        first, second = [client.get("/api/v1/papers", params={
+            "limit": 1, "offset": n, "recent_first": True,
+        }).json()[0] for n in (0, 1)]
+        assert {first["paper_id"], second["paper_id"]} == {pid, "unindexed"}
+        assert first["doi"] == pid[4:] and first["venue"] == "ACL"
+        cid = client.post("/api/v1/collections", json={"name": "ACL"}).json()["collection_id"]
+        members = f"/api/v1/collections/{cid}/papers"
+        assert client.post(members, json={"paper_id": pid}).json()["paper_ids"] == [pid]
+        assert client.delete(f"{members}/{pid}").json()["paper_ids"] == []
+        assert client.post(f"/api/v1/papers/{pid}/reindex").status_code == 409  # no PDF
+        assert client.get("/api/v1/papers?offset=-1").status_code == 422
+
+
 def test_upload_collection_index_and_delete(tmp_path, monkeypatch):
     app, url = _app(tmp_path, monkeypatch)
     data = _pdf()
@@ -132,6 +153,83 @@ def test_upload_rejects_unknown_collection_without_leaking_pdf(tmp_path, monkeyp
         assert response.status_code == 404
         assert client.get("/api/v1/papers").json() == []
     assert list((tmp_path / "data" / "uploads").glob("*.pdf")) == []
+
+
+def test_incompatible_index_rejects_the_upload_before_saving_or_queueing(tmp_path, monkeypatch):
+    from rag_reader.errors import IndexCompatibilityError
+
+    monkeypatch.setenv("RAG_VECTOR_BACKEND", "milvus")
+    app, _ = _app(tmp_path, monkeypatch)
+
+    class Incompatible:
+        def preflight_ingestion(self, **kwargs):
+            raise IndexCompatibilityError("索引解析配置不同，请设置新的 RAG_COLLECTION_NAME。")
+
+    monkeypatch.setattr("rag_reader.store_factory.create_vector_store", lambda *_args, **_kwargs: Incompatible())
+    with TestClient(app) as client:
+        result = client.post("/api/v1/papers/upload", files={"file": ("sample.pdf", _pdf())})
+        assert result.status_code == 409
+        assert result.json()["code"] == "index_incompatible"
+        assert client.get("/api/v1/papers").json() == []
+        assert client.get("/api/v1/jobs").json() == []
+    assert not list((tmp_path / "data" / "uploads").iterdir())
+
+
+def test_reading_guide_uses_the_saved_text_and_the_local_model_profile(tmp_path, monkeypatch):
+    from app.config import get_answer_model
+    from app.services.research_models import SelectedResearchModel
+    from rag_reader.llm_client import DeepSeekNetworkError
+    from rag_reader.schema import PaperKnowledge
+
+    monkeypatch.setenv("RAG_VECTOR_BACKEND", "chroma")
+    monkeypatch.setenv("LOCAL_QWEN_API_KEY", "test-local-key")
+    monkeypatch.setenv("LOCAL_QWEN_BASE_URL", "http://127.0.0.1:18510/v1")
+    monkeypatch.setenv("SINGLE_PAPER_DEEPSEEK_API_KEY", "test-cloud-key")
+    app, _ = _app(tmp_path, monkeypatch)
+    source = tmp_path / "parsed.txt"
+    source.write_text("We evaluate the proposed model on a benchmark dataset.", encoding="utf-8")
+    calls = []
+    profiles = []
+
+    class Extractor:
+        def __init__(self, llm, *, max_input_chars, max_output_tokens):
+            profiles.append((llm.model, max_input_chars, max_output_tokens))
+
+        def extract(self, document):
+            calls.append(document.content)
+            return PaperKnowledge(title=document.title, dataset="Benchmark dataset")
+
+    monkeypatch.setattr("app.services.questions.PaperKnowledgeExtractor", Extractor)
+    with TestClient(app) as client:
+        with app.state.database.get_session() as session:
+            session.add(PaperModel(paper_id="p-paper", title="A paper", authors=[]))
+            session.flush()
+            session.add(PaperFileModel(paper_id="p-paper", file_path=str(source), status="PARSED", file_type="text"))
+            session.commit()
+        assert client.get("/api/v1/papers").status_code == 200
+        assert calls == []
+        guide = client.post("/api/v1/reading-guide", json={"paper_id": "p-paper"})
+        assert guide.status_code == 200
+        assert guide.json()["dataset"] == "Benchmark dataset"
+        assert calls == [source.read_text(encoding="utf-8")]
+        guide = client.post("/api/v1/reading-guide", json={"paper_id": "p-paper", "model_id": "deepseek"})
+        assert guide.status_code == 200
+        assert profiles == [("qwen3-4b-local", 16000, 1024), ("deepseek-v4-pro", 60000, 3000)]
+        assert client.get("/api/v1/reading-guide", params={"paper_id": "p-paper"}).json() is None
+        local = SelectedResearchModel(get_answer_model("qwen"), "Qwen", "local")
+        first_guide = app.state.questions.save_ingestion_guide("p-paper", local)
+        assert app.state.questions.save_ingestion_guide("p-paper", local) == first_guide
+        assert profiles.count(("qwen3-4b-local", 16000, 1024)) == 2
+        saved = client.get("/api/v1/reading-guide", params={"paper_id": "p-paper"})
+        assert saved.status_code == 200 and saved.json()["dataset"] == "Benchmark dataset"
+
+        def unavailable(*_):
+            raise DeepSeekNetworkError("model offline")
+
+        monkeypatch.setattr(Extractor, "extract", unavailable)
+        failure = client.post("/api/v1/reading-guide", json={"paper_id": "p-paper", "model_id": "qwen"})
+        assert failure.status_code == 502
+        assert "启动千问" in failure.json()["detail"]
 
 
 def test_upload_can_attach_pdf_to_discovered_paper(tmp_path, monkeypatch):

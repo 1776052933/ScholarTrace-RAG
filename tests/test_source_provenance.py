@@ -8,9 +8,68 @@ from rag_reader.answer_contracts import _fit_evidence
 from rag_reader.cleaner import TextCleaner
 from rag_reader.docling_parser import DoclingPDFParser
 from rag_reader.provenance import bibliography_entry, needs_paper_body, source_role
+from rag_reader.evidence_selection import select_ranked_evidence
 from rag_reader.retriever import PaperRetriever
 from rag_reader.schema import DocumentChunk
 from rag_reader.splitter import DocumentSplitter, _section_blocks
+
+
+def test_authors_dataset_is_preferred_without_discarding_prior_work_queries():
+    related = {"text": "Earlier researchers used the Microsoft N-Gram dataset.",
+               "metadata": {"section": "2 Related Work"}}
+    authors = {"text": "We present the results of our experiments using the Annual Retail Trade Survey.",
+               "metadata": {"section": "4 Experiments and Results"}}
+    background = {"text": "This paper describes an end-to-end pipeline.", "metadata": {}}
+    ranked = [related, background, authors]
+    assert select_ranked_evidence("Which dataset do they use?", ranked, 2) == [authors, background]
+    assert select_ranked_evidence("Which dataset did prior work use?", ranked, 2) == [related, background]
+    assert select_ranked_evidence("Which dataset do they use?", ranked[:2], 2) == [related, background]
+
+
+def test_same_rerank_call_supplies_the_missing_comparison_passage():
+    rows = [
+        {"chunk_id": str(i), "text": text, "metadata": {"section": "Experiments"}}
+        for i, text in enumerate(["BERT achieved 91%.", "BERT details.", "BERT additional runs.",
+                                  "BERT settings.", "Collection details.", "CNN achieved 76%."])
+    ]
+    calls = []
+
+    class Ranker:
+        def rerank(self, question, batch, *, top_k):
+            calls.append(top_k)
+            return batch[:top_k]
+
+    store_calls = []
+
+    def search(*args, **kwargs):
+        store_calls.append(kwargs)
+        return rows
+
+    retriever = PaperRetriever(embedding_model=NS(embed=lambda _: [1.0]),
+                               vector_store=NS(search=search), reranker=Ranker())
+    result = retriever.retrieve("p", "Compare BERT and CNN on accuracy.", top_k=5)
+    assert [chunk.chunk_id for chunk in result] == ["0", "1", "2", "3", "5"]
+    assert calls == [6] and len(store_calls) == 1
+
+
+def test_list_query_uses_an_already_ranked_passage_in_place_of_a_duplicate():
+    previous = "We enumerate the benchmark datasets and compare a large range of models with identical training settings."
+    rows = [{"text": previous}, {"text": previous},
+            {"text": "This additional passage details alternative evaluations, provides another data collection procedure, "
+                     "and describes a distinct resource for replication."}]
+    assert select_ranked_evidence("Which benchmark datasets are listed?", rows, 2) == [rows[0], rows[2]]
+
+
+def test_baseline_question_prefers_the_papers_enumerated_comparison_methods():
+    ranked = [
+        {"text": "We compare with several earlier approaches.", "metadata": {"section": "Abstract"}},
+        {"text": "The following table shows the test results.", "metadata": {"section": "Results"}},
+        {"text": "Baseline methods in prior work were (1) A and (2) B.", "metadata": {"section": "Related Work"}},
+        {"text": "We compare with the following baseline methods. (1) Alpha. (2) Beta.",
+         "metadata": {"section": "Experiments ::: Implementation"}},
+    ]
+    assert select_ranked_evidence("What are other competitive methods?", ranked, 2) == [ranked[0], ranked[3]]
+    assert select_ranked_evidence("What did they find?", ranked, 2) == ranked[:2]
 
 
 ENTRY = ('Gupta, A., Eppner, C., Levine, S., and Abbeel, P. (2016). Learning dexterous '

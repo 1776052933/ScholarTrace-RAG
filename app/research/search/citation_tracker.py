@@ -18,6 +18,7 @@ from urllib import error, parse, request
 from app.research.ranking.embedding import EmbeddingModel
 from app.research.ranking.similarity import SimilarityCalculator
 
+from .dates import within_publication_range
 from .identifiers import (
     canonical_paper_key,
     enrich_paper_identifiers,
@@ -29,7 +30,7 @@ from .identifiers import (
 )
 from .schema import PaperMetadata
 from .searcher import deduplicate_papers
-from .tools.openalex import paper_from_openalex_work
+from .tools.openalex import paper_from_openalex_work, publication_filters
 
 
 logger = logging.getLogger(__name__)
@@ -142,6 +143,7 @@ class OpenAlexCitationClient:
         self,
         work: Mapping[str, Any],
         *,
+        publication_date_from: str | None = None,
         publication_date_to: str | None = None,
     ) -> dict[str, list[dict[str, Any]]] | None:
         openalex_id = _short_openalex_id(work.get("id"))
@@ -152,11 +154,9 @@ class OpenAlexCitationClient:
             for value in work.get("referenced_works") or []
         ]
         reference_ids = [value for value in reference_ids if value][:self.reference_limit]
-        references = self._works_by_ids(reference_ids, publication_date_to)
-
-        filters = [f"cites:{openalex_id}"]
-        if publication_date_to:
-            filters.append(f"to_publication_date:{publication_date_to}")
+        dates = publication_filters(publication_date_from, publication_date_to)
+        references = self._works_by_ids(reference_ids, dates)
+        filters = [f"cites:{openalex_id}", *dates]
         payload = self._get_json(
             "/works",
             {
@@ -173,13 +173,11 @@ class OpenAlexCitationClient:
     def _works_by_ids(
         self,
         identifiers: list[str],
-        publication_date_to: str | None,
+        publication_filters: list[str],
     ) -> list[dict[str, Any]] | None:
         if not identifiers:
             return []
-        filters = [f"openalex_id:{'|'.join(identifiers)}"]
-        if publication_date_to:
-            filters.append(f"to_publication_date:{publication_date_to}")
+        filters = [f"openalex_id:{'|'.join(identifiers)}", *publication_filters]
         payload = self._get_json(
             "/works",
             {"filter": ",".join(filters), "per-page": min(100, len(identifiers))},
@@ -264,9 +262,14 @@ class CitationTracker:
         query: str,
         papers: Iterable[PaperMetadata],
         *,
+        publication_date_from: str | None = None,
         publication_date_to: str | None = None,
     ) -> CitationExpansion:
-        initial = deduplicate_papers(enrich_paper_identifiers(paper) for paper in papers)
+        start = date.fromisoformat(publication_date_from) if publication_date_from else None
+        end = date.fromisoformat(publication_date_to) if publication_date_to else None
+        initial = deduplicate_papers(
+            enrich_paper_identifiers(paper) for paper in papers if within_publication_range(paper, start, end)
+        )
         summary = {
             "enabled": True,
             "initial_paper_count": len(initial),
@@ -279,6 +282,7 @@ class CitationTracker:
             "merged_paper_count": len(initial),
             "api_call_count": 0,
             "cache_hit_count": 0,
+            "publication_date_from": publication_date_from,
             "publication_date_to": publication_date_to,
             "seed_titles": [],
             "max_depth": 2,
@@ -307,6 +311,7 @@ class CitationTracker:
             seeds,
             existing=initial,
             depth=1,
+            publication_date_from=publication_date_from,
             publication_date_to=publication_date_to,
             retain_limit=self.retain_max,
         )
@@ -320,6 +325,7 @@ class CitationTracker:
             second_seeds,
             existing=[*initial, *first],
             depth=2,
+            publication_date_from=publication_date_from,
             publication_date_to=publication_date_to,
             retain_limit=self.second_retain_max,
         )
@@ -356,6 +362,7 @@ class CitationTracker:
         *,
         existing: list[PaperMetadata],
         depth: int,
+        publication_date_from: str | None,
         publication_date_to: str | None,
         retain_limit: int,
     ) -> tuple[list[PaperMetadata], dict[str, int]]:
@@ -382,11 +389,13 @@ class CitationTracker:
 
         with ThreadPoolExecutor(max_workers=min(self.max_workers, len(resolved) or 1)) as pool:
             relation_values = list(pool.map(
-                lambda item: self._neighbors_cached(item[1], publication_date_to),
+                lambda item: self._neighbors_cached(item[1], publication_date_from, publication_date_to),
                 resolved,
             ))
         layer_summary["cache_hit_count"] += sum(hit for _, hit in relation_values)
 
+        start = date.fromisoformat(publication_date_from) if publication_date_from else None
+        end = date.fromisoformat(publication_date_to) if publication_date_to else None
         expanded: list[PaperMetadata] = []
         for (seed, work), (relations, _) in zip(resolved, relation_values):
             parent_key = canonical_paper_key(seed)
@@ -400,7 +409,7 @@ class CitationTracker:
                         paper = paper_from_openalex_work(value, source="citation_tracking")
                     except (TypeError, ValueError):
                         paper = None
-                    if paper is None or not _within_cutoff(paper, publication_date_to):
+                    if paper is None or not within_publication_range(paper, start, end):
                         continue
                     paper = enrich_paper_identifiers(paper).model_copy(update={
                         "citation_seed_ids": [seed_id],
@@ -452,19 +461,22 @@ class CitationTracker:
     def _neighbors_cached(
         self,
         work: Mapping[str, Any],
+        publication_date_from: str | None,
         publication_date_to: str | None,
     ) -> tuple[Any, bool]:
         openalex_id = _short_openalex_id(work.get("id"))
         if not openalex_id:
             return {"references": [], "citations": []}, False
         cache_key = f"neighbors:{openalex_id}:{publication_date_to or '*'}"
+        if publication_date_from:
+            cache_key += f":{publication_date_from}"
         hit, value = self.cache.get(cache_key)
         if hit:
             return value, True
-        value = self.client.neighbors(
-            work,
-            publication_date_to=publication_date_to,
-        )
+        options = {"publication_date_to": publication_date_to}
+        if publication_date_from:
+            options["publication_date_from"] = publication_date_from
+        value = self.client.neighbors(work, **options)
         if isinstance(value, dict):
             self.cache.set(cache_key, value)
             return value, False
@@ -548,21 +560,6 @@ def _paper_keys(paper: PaperMetadata) -> set[str]:
 
 def _deduplicate_by_identifiers(papers: Iterable[PaperMetadata]) -> list[PaperMetadata]:
     return list(deduplicate_papers(papers))
-
-
-def _within_cutoff(paper: PaperMetadata, cutoff_value: str | None) -> bool:
-    if not cutoff_value:
-        return True
-    try:
-        cutoff = date.fromisoformat(cutoff_value)
-    except ValueError:
-        return True
-    if paper.publication_date:
-        try:
-            return date.fromisoformat(paper.publication_date[:10]) <= cutoff
-        except ValueError:
-            pass
-    return paper.year is None or paper.year <= cutoff.year
 
 
 def _normalize_doi(value: Any) -> str:

@@ -5,6 +5,8 @@ import logging
 from threading import Lock
 from typing import Any, Iterator, List, Mapping, Optional
 
+import httpx
+
 from ai_components.provider import DEFAULT_BASE_URL, DEFAULT_MODEL, assistant_content, chat_response, create_client, resolve_provider
 
 try:
@@ -72,11 +74,18 @@ class DeepSeekClient:
         model: Optional[str] = None,
         timeout: float = DEFAULT_TIMEOUT,
         *,
+        thinking: bool | None = None,
+        json_output: bool = False,
         _client: Any = None,
     ) -> None:
         config = resolve_provider(api_key, base_url, model, key_fallback=_project_key)
         self.api_key, self.base_url, self.model = config.api_key, config.base_url, config.model
         self.timeout = float(timeout)
+        self._response_options: dict[str, Any] = {}
+        if thinking is not None:
+            self._response_options["extra_body"] = {"thinking": {"type": "enabled" if thinking else "disabled"}}
+        if json_output:
+            self._response_options["response_format"] = {"type": "json_object"}
         if not self.api_key:
             raise ValueError("DeepSeek API key is missing; set DEEPSEEK_API_KEY")
         if self.timeout <= 0:
@@ -114,7 +123,8 @@ class DeepSeekClient:
         )
         try:
             response = chat_response(self._client, self.model, messages, self.timeout,
-                                     temperature=float(temperature), max_tokens=max_tokens)
+                                     temperature=float(temperature), max_tokens=max_tokens,
+                                     response_options=self._response_options)
             content = assistant_content(response)
             if not content:
                 raise DeepSeekResponseError("DeepSeek returned empty content")
@@ -137,7 +147,7 @@ class DeepSeekClient:
             raise DeepSeekNetworkError(f"DeepSeek network request failed: {exc}") from exc
         except OpenAIError as exc:
             logger.warning("DeepSeek API 调用失败：%s", type(exc).__name__)
-            raise DeepSeekAPIError(f"DeepSeek API request failed: {exc}") from exc
+            raise DeepSeekAPIError("DeepSeek API request failed") from exc
         except (AttributeError, IndexError, KeyError, TypeError) as exc:
             logger.warning("DeepSeek 返回结构异常：%s", type(exc).__name__)
             raise DeepSeekResponseError("DeepSeek returned an invalid response structure") from exc
@@ -167,6 +177,7 @@ class DeepSeekClient:
                 model=self.model, messages=messages, temperature=float(temperature),
                 max_tokens=max_tokens, timeout=self.timeout, stream=True,
                 stream_options={"include_usage": True},
+                **self._response_options,
             )
             for chunk in stream:
                 if getattr(chunk, "usage", None) is not None:
@@ -184,10 +195,10 @@ class DeepSeekClient:
                 raise DeepSeekResponseError(f"DeepSeek stream ended without a complete answer ({finished})")
             if not has_content:
                 raise DeepSeekResponseError("DeepSeek returned empty content")
-        except (APITimeoutError, TimeoutError) as exc:
-            raise DeepSeekTimeoutError("DeepSeek stream timed out") from exc
-        except (APIConnectionError, ConnectionError, OSError) as exc:
-            raise DeepSeekNetworkError("DeepSeek stream connection failed") from exc
+        except (APITimeoutError, TimeoutError, httpx.TimeoutException) as exc:
+            raise DeepSeekTimeoutError("Model stream timed out") from exc
+        except (APIConnectionError, ConnectionError, OSError, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+            raise DeepSeekNetworkError("Model stream connection failed") from exc
         except OpenAIError as exc:
             raise DeepSeekAPIError("DeepSeek streaming API request failed") from exc
         except (AttributeError, IndexError, KeyError, TypeError) as exc:

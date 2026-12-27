@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ from rag_reader.config import RAGSettings
 from rag_reader.docling_parser import DoclingPDFParser
 from rag_reader.errors import IndexCompatibilityError
 from rag_reader.milvus_store import MilvusVectorStore
+from rag_reader.pipeline import RAGReader
 from rag_reader.reranker import CrossEncoderReranker
 from rag_reader.retriever import PaperRetriever
 from rag_reader.schema import DocumentChunk
@@ -17,12 +19,92 @@ from rag_reader.splitter import DocumentSplitter
 
 
 def test_runtime_retrieval_defaults_to_hybrid_and_bge_reranking(monkeypatch):
-    for name in ("RAG_RETRIEVAL_MODE", "RAG_RERANKER_ENABLED", "RAG_RERANKER_MODEL"):
+    for name in ("RAG_RETRIEVAL_MODE", "RAG_RERANKER_ENABLED", "RAG_RERANKER_MODEL",
+                 "RAG_CANDIDATE_K", "RAG_SEARCH_DEPTH",
+                 "RAG_SINGLE_PAPER_CANDIDATE_K", "RAG_SINGLE_PAPER_SEARCH_DEPTH"):
         monkeypatch.delenv(name, raising=False)
     settings = RAGSettings.from_env()
     assert settings.retrieval_mode == "hybrid"
     assert settings.reranker_enabled is True
     assert settings.reranker_model == "BAAI/bge-reranker-v2-m3"
+    assert settings.retrieval_candidate_k == 50
+    assert settings.retrieval_search_depth == 100
+    assert settings.single_paper_candidate_k == 10
+    assert settings.single_paper_search_depth == 20
+
+
+def test_single_paper_limits_can_override_shared_settings(monkeypatch):
+    monkeypatch.setenv("RAG_CANDIDATE_K", "30")
+    monkeypatch.setenv("RAG_SEARCH_DEPTH", "60")
+    monkeypatch.delenv("RAG_SINGLE_PAPER_CANDIDATE_K", raising=False)
+    monkeypatch.delenv("RAG_SINGLE_PAPER_SEARCH_DEPTH", raising=False)
+    shared = RAGSettings.from_env()
+    assert (shared.single_paper_search_depth, shared.single_paper_candidate_k) == (60, 30)
+    monkeypatch.setenv("RAG_SINGLE_PAPER_CANDIDATE_K", "12")
+    monkeypatch.setenv("RAG_SINGLE_PAPER_SEARCH_DEPTH", "25")
+    scoped = RAGSettings.from_env()
+    assert (scoped.retrieval_search_depth, scoped.retrieval_candidate_k) == (60, 30)
+    assert (scoped.single_paper_search_depth, scoped.single_paper_candidate_k) == (25, 12)
+
+
+def test_default_depth_reaches_single_and_multi_paper_retrieval(monkeypatch):
+    from rag_reader.evidence_graph import EvidenceGraph
+
+    class Embedding:
+        def embed_query(self, question):
+            return [1.0]
+
+        def fingerprint(self):
+            return "test"
+
+    class Store:
+        supports_hybrid = True
+
+        def __init__(self):
+            self.calls = []
+
+        def ensure_embedding_compatible(self, fingerprint, dimension):
+            assert (fingerprint, dimension) == ("test", 1)
+
+        def search(self, vector, **kwargs):
+            self.calls.append(kwargs)
+            ids = kwargs.get("paper_ids") or [kwargs.get("paper_id") or "a"]
+            return [{"chunk_id": f"{paper}-chunk", "text": "evidence",
+                     "metadata": {"paper_id": paper}, "score": 0.8} for paper in ids]
+
+    class Reranker:
+        def __init__(self, model_name, *, precision):
+            assert model_name == "BAAI/bge-reranker-v2-m3"
+            assert precision == "fp32"
+
+        def rerank(self, question, rows, *, top_k):
+            return rows[:top_k]
+
+    monkeypatch.setattr("rag_reader.pipeline.CrossEncoderReranker", Reranker)
+    store = Store()
+    retriever = RAGReader(embedding_model=Embedding(), vector_store=store,
+                          settings=RAGSettings()).retriever
+    assert retriever.default_top_k == 5
+    assert retriever.retrieve("a", "What happened?")[0].paper_id == "a"
+    assert [chunk.paper_id for chunk in retriever.retrieve_multiple(["a", "b"], "compare", top_k=2)] == ["a", "b"]
+    assert set(retriever.retrieve_per_paper(["a", "b"], "compare", top_k=1)) == {"a", "b"}
+    assert set(retriever.retrieve_per_paper(["b"], "compare", top_k=1)) == {"b"}
+    assert retriever.retrieve_all("What happened?")[0].paper_id == "a"
+    assert [(call["candidate_k"], call["top_k"]) for call in store.calls] == [
+        (20, 10), (100, 50), (100, 50), (100, 50), (100, 50), (100, 50),
+    ]
+    store.calls.clear()
+    monkeypatch.setenv("RAG_EVIDENCE_MAX_EXPANSIONS", "1")
+    graph = EvidenceGraph(retriever, strategy="balanced", max_chunks=10)
+    assert graph.run(["a"], "What happened?")[1]["expansions"] == 1
+    assert [(call["candidate_k"], call["top_k"]) for call in store.calls] == [(20, 10)] * 2
+    store.calls.clear()
+    assert graph.run(["a", "b"], "compare")[1]["expansions"] == 1
+    assert [(call["candidate_k"], call["top_k"]) for call in store.calls] == [(100, 50)] * 4
+    store.calls.clear()
+    retriever.quick_comparison = True
+    assert graph.run(["a", "b"], "compare")[1]["expansions"] == 1
+    assert [(call["candidate_k"], call["top_k"]) for call in store.calls] == [(20, 10)] * 2 + [(100, 50)] * 2
 
 
 class FakeMilvus:
@@ -142,6 +224,26 @@ def test_milvus_does_not_accept_wrong_dimension_or_missing_query_text():
         store.search([1.0, 2.0], mode="hybrid")
     with pytest.raises(IndexCompatibilityError):
         store.search([1.0], mode="dense")
+
+
+def test_ingestion_preflight_is_read_only_and_distinguishes_conflicts():
+    fake = FakeMilvus()
+    store = MilvusVectorStore(client=fake)
+    assert store.preflight_ingestion(model_name="bge") is False
+    store.ensure_embedding_compatible("bge@revision|normalized=1", 1024)
+    fake.calls.clear()
+    assert store.preflight_ingestion(model_name="bge") is True
+    with pytest.raises(IndexCompatibilityError, match="Embedding 模型或归一化"):
+        store.preflight_ingestion(model_name="other")
+    with pytest.raises(IndexCompatibilityError, match="模型版本"):
+        store.preflight_ingestion(fingerprint="bge@updated|normalized=1", dimension=1024)
+    with pytest.raises(IndexCompatibilityError, match="向量维度"):
+        store.preflight_ingestion(fingerprint="bge@revision|normalized=1", dimension=768)
+    payload = json.loads(fake.description)
+    fake.description = json.dumps({**payload, "pipeline": "different-parser"})
+    with pytest.raises(IndexCompatibilityError, match="PDF 解析器或切分配置"):
+        store.preflight_ingestion(model_name="bge")
+    assert fake.calls == []
 
 
 def test_retriever_sends_query_text_and_reranks_candidates():

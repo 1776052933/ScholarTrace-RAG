@@ -11,9 +11,7 @@ def test_model_settings_are_shared_across_agents(tmp_path):
         timeout_seconds=17,
     )
     workflow = AutoPaperWorkflow(
-        database_url=f"sqlite:///{(tmp_path / 'models.sqlite3').as_posix()}",
-        chroma_directory=str(tmp_path / "chroma"),
-        enable_rag=False,
+        checkpoint_path=tmp_path / "search_graph.sqlite3",
         enable_citation_tracking=False,
         model_settings=settings,
     )

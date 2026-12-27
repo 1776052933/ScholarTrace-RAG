@@ -30,7 +30,7 @@ def seed_discovery(app) -> None:
     with app.state.database.get_session() as session:
         session.add(ResearchJobModel(
             job_id="a" * 32, job_type="research", query="example topic",
-            options={"query": "example topic", "download_papers": False},
+            options={"query": "example topic"},
             status="completed", progress=100, logs=[], retryable=False,
             result={"stages": {"ranking_agent": {"result": {"papers": [
                 {"paper_id": "paper-1", "title": "First paper"},
@@ -89,7 +89,7 @@ def test_selected_ingestion_is_idempotent_and_retries_only_failed_papers(tmp_pat
         partial = app.state.ingestions.execute(job_id)
         assert partial.status == "partial_success"
         assert partial.progress == 100 and partial.retryable
-        assert literature.prepared_batches == [["paper-1", "paper-2"]]
+        assert sorted(literature.prepared_batches) == [["paper-1"], ["paper-2"]]
         assert [item["status"] for item in partial.result["papers"]] == ["completed", "failed"]
         assert [item["attempts"] for item in partial.result["papers"]] == [1, 1]
         assert app.state.ingestions.execute(job_id).status == "partial_success"  # duplicate delivery
@@ -98,10 +98,119 @@ def test_selected_ingestion_is_idempotent_and_retries_only_failed_papers(tmp_pat
         assert retried.status_code == 202
         done = app.state.ingestions.execute(job_id)
         assert done.status == "completed"
-        assert literature.processed == ["paper-1", "paper-2", "paper-2"]
+        assert sorted(literature.processed) == ["paper-1", "paper-2", "paper-2"]
         assert literature.prepared_batches[-1] == ["paper-2"]
         assert [item["attempts"] for item in done.result["papers"]] == [1, 2]
+        assert all(item["elapsed_seconds"] >= 0 and item["ingestion_finished_at"] >= item["ingestion_started_at"]
+                   for item in done.result["papers"])
         assert client.get(f"/api/v1/jobs/{job_id}").json()["job_type"] == "ingestion"
+
+
+def test_ingestion_saves_guides_with_the_recorded_search_model(tmp_path, monkeypatch):
+    from pydantic import SecretStr
+    from app.config import ModelSettings
+    from app.services.questions import QuestionService
+    from app.services.research_models import ResearchModels, SelectedResearchModel
+
+    url = migrated_database(tmp_path)
+    app = create_app(database_url=url, data_root=tmp_path / "assets", ingestion_dispatcher=lambda _: None)
+    literature = FakeLiterature()
+    literature.fail_download.clear()
+    service = app.state.ingestions
+    service.literature_factory = lambda: literature
+    service.reader_factory = lambda: object()
+    calls = []
+
+    def resolve(_registry, model_id, *, model_name):
+        assert (model_id, model_name) == ("deepseek", "deepseek-v4-pro")
+        return SelectedResearchModel(ModelSettings(model=model_name, api_key=SecretStr("fixture")), "DeepSeek", "api")
+
+    def save(_questions, paper_id, profile):
+        assert service.store.get(job_id).stage == "guide"
+        calls.append((paper_id, profile.settings.model))
+        if paper_id == "paper-2":
+            raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(ResearchModels, "resolve", resolve)
+    monkeypatch.setattr(QuestionService, "save_ingestion_guide", save)
+    with TestClient(app) as client:
+        seed_discovery(app)
+        with app.state.database.get_session() as session:
+            source = session.get(ResearchJobModel, "a" * 32)
+            source.options = {**source.options, "research_model_id": "deepseek"}
+            source.result = {**source.result, "research_model": {"id": "deepseek", "model": "deepseek-v4-pro", "kind": "api"}}
+            session.commit()
+        request = client.post("/api/v1/ingestions", json={"discovery_job_id": "a" * 32, "paper_ids": ["paper-1", "paper-2"]})
+        assert request.status_code == 202
+        job_id = request.json()["job_id"]
+        completed = service.execute(job_id)
+        first, second = completed.result["papers"]
+        assert completed.status == "completed"
+        assert calls == [("paper-1", "deepseek-v4-pro"), ("paper-2", "deepseek-v4-pro")]
+        assert first["guide_status"] == "completed"
+        assert second["status"] == "completed" and second["guide_status"] == "failed" and second["guide_error"]
+
+
+def test_worker_reuses_existing_index_and_tracks_only_new_work(tmp_path):
+    url = migrated_database(tmp_path)
+    app = create_app(database_url=url, data_root=tmp_path / "assets", ingestion_dispatcher=lambda _: None)
+    service = app.state.ingestions
+    stages = []
+    scope = "milvus:papers:current"
+
+    def record_stage():
+        snapshot = service.store.get(job_id)
+        stages.append((snapshot.stage, snapshot.progress))
+
+    class StagedLiterature(FakeLiterature):
+        def prepare_for_reader(self, ranking, **kwargs):
+            record_stage()
+            return super().prepare_for_reader(ranking, **kwargs)
+
+        def ingest_into_reader(self, resources, reader, *, prepared_by_id, **kwargs):
+            record_stage()
+            assert prepared_by_id == {"paper-2": "prepared"}
+            return super().ingest_into_reader(resources, reader, **kwargs)
+
+    def parse(resource):
+        record_stage()
+        assert resource.paper.paper_id == "paper-2"
+        return "prepared"
+
+    literature = StagedLiterature()
+    literature.fail_download.clear()
+    service.literature_factory = lambda: literature
+    service.reader_factory = lambda: SimpleNamespace(
+        vector_store=SimpleNamespace(index_scope=scope, has_paper=lambda paper_id: paper_id == "paper-1"),
+        prepare_paper=parse,
+        ingest_prepared=lambda prepared: prepared,
+    )
+    with TestClient(app) as client:
+        seed_discovery(app)
+        with app.state.database.get_session() as session:
+            session.add_all([
+                PaperModel(paper_id="paper-1", title="Ready", embedding_status="COMPLETED",
+                           index_signature=f"{scope}:embedding:1024"),
+                PaperModel(paper_id="paper-2", title="Missing index", embedding_status="COMPLETED",
+                           index_signature=f"{scope}:embedding:1024"),
+            ])
+            session.commit()
+        payload = {"discovery_job_id": "a" * 32, "paper_ids": ["paper-1", "paper-2"]}
+        job_id = client.post("/api/v1/ingestions", json=payload).json()["job_id"]
+        completed = service.execute(job_id)
+        assert completed.status == "completed"
+        assert completed.progress == 100
+        ready, indexed = completed.result["papers"]
+        assert ready["reused"] and ready["attempts"] == 0
+        assert indexed["attempts"] == 1 and indexed["chunk_count"] == 7
+        assert literature.processed == ["paper-2"]
+        assert stages == [("download", 15), ("parse", 45), ("index", 80)]
+
+        job_id = client.post("/api/v1/ingestions", json={**payload, "paper_ids": ["paper-1"]}).json()["job_id"]
+        reused = service.execute(job_id)
+        assert reused.status == "completed"
+        assert reused.result["papers"][0]["reused"]
+        assert literature.processed == ["paper-2"]
 
 
 def test_lost_worker_is_recovered_without_api_marking_ingestion_interrupted(tmp_path):
@@ -157,13 +266,13 @@ def test_parser_failure_is_visible_and_retryable(tmp_path):
         assert app.state.ingestions.execute(job_id).status == "completed"
 
 
-def test_batch_preparation_exception_falls_back_to_isolated_papers(tmp_path):
+def test_preparation_exception_isolated_per_paper(tmp_path):
     url = migrated_database(tmp_path)
     app = create_app(database_url=url, data_root=tmp_path / "assets", ingestion_dispatcher=lambda _id: None)
 
     class BatchFails(FakeLiterature):
         def prepare_for_reader(self, ranking, **kwargs):
-            if len(ranking["papers"]) > 1:
+            if ranking["papers"][0]["paper_id"] == "paper-2":
                 self.prepared_batches.append([paper["paper_id"] for paper in ranking["papers"]])
                 raise RuntimeError("batch setup failed")
             return super().prepare_for_reader(ranking, **kwargs)
@@ -178,7 +287,7 @@ def test_batch_preparation_exception_falls_back_to_isolated_papers(tmp_path):
         }).json()["job_id"]
         result = app.state.ingestions.execute(job_id)
         assert result.status == "partial_success"
-        assert literature.prepared_batches == [["paper-1", "paper-2"], ["paper-1"], ["paper-2"]]
+        assert sorted(literature.prepared_batches) == [["paper-1"], ["paper-2"]]
         assert [item["attempts"] for item in result.result["papers"]] == [1, 1]
         assert [item["status"] for item in result.result["papers"]] == ["completed", "failed"]
 
@@ -261,10 +370,11 @@ def test_next_paper_parse_overlaps_current_paper_index_without_parallel_writes(t
 def test_prefetched_parse_failure_is_isolated_and_retryable(tmp_path):
     url = migrated_database(tmp_path)
     app = create_app(database_url=url, data_root=tmp_path / "assets", ingestion_dispatcher=lambda _id: None)
+    failing_papers = {"paper-2"}
 
     class Reader:
         def prepare_paper(self, resource):
-            if resource.paper.paper_id == "paper-2":
+            if resource.paper.paper_id in failing_papers:
                 raise ValueError("bad PDF layout")
             return resource.paper.paper_id
 
@@ -289,6 +399,7 @@ def test_prefetched_parse_failure_is_isolated_and_retryable(tmp_path):
         assert partial.status == "partial_success"
         assert [item["status"] for item in partial.result["papers"]] == ["completed", "failed"]
         assert "bad PDF layout" in partial.result["papers"][1]["error"]
+        failing_papers.clear()
         assert client.post(f"/api/v1/ingestions/{job_id}/retry").status_code == 202
         completed = app.state.ingestions.execute(job_id)
         assert completed.status == "completed"
