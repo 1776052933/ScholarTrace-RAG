@@ -14,18 +14,14 @@ logger = logging.getLogger(__name__)
 
 
 class SearchReflector:
-    """在覆盖不足时补充搜索方向，覆盖达标时终止迭代。"""
+    """按评估器给出的缺口生成后续检索方向。"""
 
     def __init__(
         self,
         llm_client: Optional[DeepSeekClient] = None,
-        coverage_threshold: float = 0.7,
         use_llm: bool = False,
     ) -> None:
-        if not 0.0 <= coverage_threshold <= 1.0:
-            raise ValueError("coverage_threshold must be between 0 and 1")
         self.llm_client = llm_client
-        self.coverage_threshold = coverage_threshold
         self.use_llm = use_llm
 
     def reflect(
@@ -34,20 +30,25 @@ class SearchReflector:
         search_result: SearchResult,
         evaluation: SearchEvaluation,
     ) -> Optional[SearchPlan]:
-        """返回下一轮 SearchPlan；覆盖度达标时返回 ``None`` 表示停止搜索。"""
-        if evaluation.coverage_score >= self.coverage_threshold:
-            logger.info(
-                "搜索覆盖度 %.2f 已达到阈值 %.2f，停止生成新计划",
-                evaluation.coverage_score,
-                self.coverage_threshold,
-            )
+        """The evaluator owns stopping. Resolve explicit missing papers without an LLM."""
+        if not evaluation.need_refine:
             return None
-
-        logger.info(
-            "搜索覆盖度 %.2f 低于阈值 %.2f，生成下一轮搜索计划",
-            evaluation.coverage_score,
-            self.coverage_threshold,
-        )
+        targets = [x.split("：", 1)[1] for x in evaluation.missing_information if x.startswith("指定论文未命中：")]
+        if targets:
+            seen = {q.query.casefold() for q in search_plan.queries}
+            queries = []
+            for target in targets[:3]:
+                alternate = (f"https://doi.org/{target}" if target.startswith("10.") and "/" in target
+                             else f"arXiv:{target}" if re.fullmatch(r"\d{4}\.\d{4,5}", target)
+                             else f'"{target}"')
+                text = target if target.casefold() not in seen else alternate
+                if text.casefold() not in seen:
+                    queries.append(SearchQuery(query=text, source=search_plan.queries[0].source,
+                                               purpose="定位指定论文", priority="high"))
+            if not queries:
+                return None
+            return SearchPlan(original_query=search_plan.original_query, queries=queries,
+                              strategy="定向查找缺失的指定论文", search_round=search_plan.search_round + 1)
         if self.llm_client is not None or self.use_llm:
             try:
                 if self.llm_client is None:

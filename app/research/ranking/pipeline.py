@@ -15,6 +15,7 @@ from .embedding import EmbeddingModel
 from .evaluator import PaperEvaluator
 from .feature import PaperFeatureExtractor
 from .reranker import PaperReranker
+from app.research.targets import priority
 from .schema import (
     Paper,
     PaperGraphEdge,
@@ -87,7 +88,9 @@ class RankingAgent:
         """精排候选论文并返回 RankingResult。"""
         started_at = perf_counter()
         context = _query_context(query_context)
-        candidates = self.reranker.deduplicate(_papers(papers))
+        items = sorted(_papers(papers), key=lambda p: priority(context.original_query, p), reverse=True)
+        candidates = self.reranker.deduplicate(items)
+        priorities = {p.paper_id: priority(context.original_query, p) for p in candidates}
         self.last_scores = {}
         self.last_llm_evaluated_ids = set()
         if not candidates:
@@ -128,6 +131,7 @@ class RankingAgent:
 
         prepared.sort(
             key=lambda item: (
+                priorities[item["paper"].paper_id],
                 item["coarse_score"],
                 item["paper"].citation_count,
                 item["paper"].year or 0,
@@ -183,6 +187,7 @@ class RankingAgent:
             })
 
         ranked = self.reranker.rerank(candidates, self.last_scores)
+        ranked.sort(key=lambda p: priorities[p.paper_id], reverse=True)
         threshold, highly_relevant_count = _apply_adaptive_relevance(
             ranked,
             self.last_scores,

@@ -8,6 +8,7 @@ from langgraph.graph import END, START, StateGraph
 
 from observability.tracing import trace_span
 from rag_reader.schema import DocumentChunk
+from .retrieval_policy import evidence_limit, paired_questions
 from rag_reader.langchain_retriever import ScopedPaperRetriever, to_chunk
 
 
@@ -118,10 +119,15 @@ class EvidenceGraph:
         if self.strategy == "balanced" and len(ids) > 1:
             if self.max_chunks < 2 * len(ids):
                 raise ValueError("balanced evidence budget requires two chunks per selected paper")
-            per_paper = min(3, self.max_chunks // len(ids))
+            pair = paired_questions(state["question"]) if len(ids) == 2 else None
+            per_paper = min(5 if pair else evidence_limit(state["question"]), self.max_chunks // len(ids))
             chunks = []
             seen = set()
-            per_paper_chunks = self._retrieve_each(ids, state["question"], per_paper)
+            if pair:
+                per_paper_chunks = {pid: self._retrieve_each([pid], q, per_paper)[pid]
+                                    for pid, q in zip(ids, pair)}
+            else:
+                per_paper_chunks = self._retrieve_each(ids, state["question"], per_paper)
             for paper_id in ids:
                 for chunk in per_paper_chunks[paper_id]:
                     if chunk.chunk_id not in seen:
@@ -153,7 +159,13 @@ class EvidenceGraph:
             paper_id = state["paper_ids"][0]
             per_paper_chunks = {paper_id: self._retrieve_chunks([paper_id], state["question"], limit)}
         else:
-            per_paper_chunks = self._retrieve_each(state["missing_ids"], state["question"], limit)
+            pair = paired_questions(state["question"]) if len(state["paper_ids"]) == 2 else None
+            if pair:
+                per_paper_chunks = {pid: self._retrieve_each([pid], question, limit)[pid]
+                                    for pid, question in zip(state["paper_ids"], pair)
+                                    if pid in state["missing_ids"]}
+            else:
+                per_paper_chunks = self._retrieve_each(state["missing_ids"], state["question"], limit)
         for paper_id in state["missing_ids"]:
             needed = 2 - sum(chunk.paper_id == paper_id for chunk in chunks)
             for chunk in per_paper_chunks[paper_id]:

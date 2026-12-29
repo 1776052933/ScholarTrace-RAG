@@ -22,7 +22,76 @@ _MISSING = re.compile(
     r"no (?:information|evidence|details?))\b",
     re.I,
 )
-_NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d+)?%?(?!\w|\.\d)")
+_NUMBER = re.compile(r"(?<![a-zA-Z0-9.])[-+]?\d+(?:\.\d+)?%?(?![a-zA-Z0-9]|\.\d)")
+_MEASURE = re.compile(r"(?<![A-Za-z0-9.])([-+]?\d+(?:\.\d+)?)\s*(%|毫秒|秒|倍|ms(?![a-z])|seconds?(?![a-z])|s(?![a-z])|gb(?![a-z])|mb(?![a-z])|x(?![a-z])|×)", re.I)
+
+
+def measures(text):
+    for number, unit in _MEASURE.findall(text.replace("％", "%")):
+        unit = unit.lower()
+        yield float(number), {"毫秒": "ms", "秒": "s", "second": "s", "seconds": "s",
+                              "倍": "x", "×": "x"}.get(unit, unit)
+
+
+_METRICS = {
+    "accuracy": r"准确率|accuracy|acc",
+    "precision": r"精确率|查准率|precision",
+    "recall": r"召回率|查全率|recall",
+    "f1": r"f[- ]?1(?:[- ]?score|分数|得分)?",
+    "samples": r"样本(?:量|数|数量)?|samples?|examples?|sample size",
+}
+_LABEL = "|".join(f"(?P<{name}>{pattern})" for name, pattern in _METRICS.items())
+_VALUE = r"(?P<number>\d+(?:\.\d+)?)[ \t]*(?P<unit>%)?(?![\d.]?\d)"
+_FORWARD = re.compile(
+    rf"(?<![a-z])(?:{_LABEL})(?![a-z])[ \t]*(?:为|是|达到|达|共|约|of|was|is|=|:|：|\|)?[ \t]*{_VALUE}", re.I)
+_REVERSE = re.compile(
+    rf"(?<![\w.]){_VALUE}[ \t]*(?:个|条|份|training |test )?(?:{_LABEL})(?![a-z])", re.I | re.ASCII)
+_PAPER = re.compile(r"(?im)(?:^|(?<=[。;；\n]))[ \t*#-]*(?:论文|Paper)?[ \t]*([A-Z])[ \t*]*[:：]")
+
+
+def _bindings(text):
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text.replace("％", "%").replace("**", ""))
+    occupied = []
+    for regex in (_FORWARD, _REVERSE):
+        for match in regex.finditer(text):
+            if regex is _REVERSE and any(start <= match.start() < end for start, end in occupied):
+                continue
+            if regex is _FORWARD:
+                occupied.append(match.span())
+            name = next(k for k in _METRICS if match[k])
+            # Do not turn relative deltas or scaled counts into absolute scores.
+            if re.match(r"[ \t]*(?:个百分点|万|亿|[kKmM]\b|[a-zA-Z]+秒)", text[match.end():]):
+                continue
+            yield name, float(match["number"]), match["unit"] or ""
+
+
+def _unsupported(text, excerpts):
+    if not set(measures(text)) <= {v for passage in excerpts for v in measures(passage)}:
+        return True
+    facts = {v for passage in excerpts for v in _bindings(passage)}
+    for name, value, unit in _bindings(text):
+        if (name, value, unit) in facts:
+            continue
+        if name == "samples" or not unit or any(k == name or (v, u) == (value, unit) for k, v, u in facts):
+            return True
+    return False
+
+
+def unsupported_measure(answer, citations, paper_ids=()):
+    """Check units and explicit metric/value pairs within each labelled paper."""
+    excerpts = [cite.excerpt for cite in citations]
+    if _unsupported(answer, excerpts):
+        return True
+    if len(paper_ids) > 1:
+        labels = list(_PAPER.finditer(answer))
+        for pos, label in enumerate(labels):
+            i = ord(label[1].upper()) - ord("A")
+            end = labels[pos+1].start() if pos + 1 < len(labels) else len(answer)
+            if i >= len(paper_ids) or _unsupported(answer[label.end():end], [
+                c.excerpt for c in citations if c.paper_id == paper_ids[i]
+            ]):
+                return True
+    return False
 
 
 def is_refusal(answer: str) -> bool:
@@ -89,7 +158,8 @@ def strict_gate(answer: str, sources: Sequence[str], chunks: Sequence[Mapping[st
     quoted_numbers = {match.group() for item in checked["quotes"]
                       for match in _NUMBER.finditer(item["quote"])}
     answer_numbers = {match.group() for match in _NUMBER.finditer(answer)}
-    if not answer_numbers.issubset(quoted_numbers):
+    units = set().union(*(set(measures(item["quote"])) for item in checked["quotes"]))
+    if not answer_numbers.issubset(quoted_numbers) or not set(measures(answer)) <= units:
         return {"action": "abstain", "reason": "unquoted_number"}
     return {"action": "answer", "reason": "verified_support"}
 

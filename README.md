@@ -2,7 +2,7 @@
 
 输入研究问题，系统会拆解检索式、搜索并排序候选论文。选中文献或上传本地 PDF 后，系统在后台建立索引，支持带原文页码的流式问答和跨论文比较。
 
-[本轮实测及局限](docs/RELEASE_AUDIT.md) · [三分钟面试演示](docs/INTERNSHIP_DEMO.md)
+[索引保护与问答复测](docs/quality-review.md) · [历史交付验收](docs/RELEASE_AUDIT.md) · [三分钟面试演示](docs/INTERNSHIP_DEMO.md)
 
 ## 快速启动
 

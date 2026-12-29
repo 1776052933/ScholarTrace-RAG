@@ -31,7 +31,7 @@ class ConversationBusyError(RuntimeError):
 
 
 class ConversationSettings(BaseModel):
-    history_max_turns: int = Field(default=6, ge=0, le=30)
+    history_max_turns: int = Field(default=10, ge=0, le=30)
     history_max_chars: int = Field(default=6000, ge=0, le=30000)
     prompt_max_chars: int = Field(default=24000, ge=4000, le=200000)
     max_output_tokens: int = Field(default=2048, ge=128, le=8192)
@@ -199,7 +199,7 @@ class ConversationService:
             ]}
 
     def begin(self, conversation_id: str, question: str, *, answer_mode: AnswerMode = "standard",
-              model_id: str | None = None) -> PreparedTurn:
+              model_id: str | None = None, single_paper_supplement: bool | None = None) -> PreparedTurn:
         now = utc_now()
         cutoff = now - timedelta(seconds=self.settings.lease_seconds)
         with self.database.get_session() as session:
@@ -253,6 +253,8 @@ class ConversationService:
                        "history_max_turns": self.settings.history_max_turns,
                        "history_max_chars": self.settings.history_max_chars,
                        "prompt_max_chars": settings.prompt_max_chars}
+            if len(papers) == 1 and single_paper_supplement is not None:
+                context["single_paper_supplement"] = single_paper_supplement
             if profile:
                 context.update(model_id=profile.id, model_label=profile.label)
             session.add(ConversationTurnModel(
@@ -271,6 +273,8 @@ class ConversationService:
                 "paper_ids": turn.paper_ids, "context": turn.context,
             }}
             options = {"reranker_precision": "int8"} if turn.answer_mode == "fast" else {}
+            if "single_paper_supplement" in turn.context:
+                options["single_paper_supplement"] = turn.context["single_paper_supplement"]
             if turn.model_id:
                 options["model_id"] = turn.model_id
             reader = self.questions.reader_for(turn.paper_ids, **options)

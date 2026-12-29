@@ -206,6 +206,28 @@ def test_fast_single_and_multi_paper_turns_select_int8_and_are_persisted(setup):
         assert [turn["context"]["answer_mode"] for turn in history] == ["fast"]
 
 
+def test_supplement_override_is_per_message_and_only_for_one_paper(setup):
+    app, model, retriever, _, _ = setup
+    requested = []
+
+    def reader_for(ids, **options):
+        requested.append(options)
+        return NS(qa=PaperQA(retriever, model))
+
+    app.state.questions.reader_for = reader_for
+    with TestClient(app) as client:
+        for ids in (["attention"], ["attention", "second"]):
+            cid = client.post("/api/v1/conversations", json={"paper_ids": ids}).json()["conversation_id"]
+            for enabled in (True, False):
+                body = {"question": "How many layers?", "answer_mode": "fast", "single_paper_supplement": enabled}
+                events = parse_sse(client.post(f"/api/v1/conversations/{cid}/messages/stream", json=body).text)
+                assert events[-1]["event"] == "done"
+                expected = enabled if len(ids) == 1 else None
+                assert events[-1]["data"]["context"].get("single_paper_supplement") is expected
+                assert requested[-1].get("single_paper_supplement") is expected
+                assert requested[-1]["reranker_precision"] == "int8"
+
+
 def test_default_single_paper_uses_direct_deepseek_stream(setup, monkeypatch):
     app, model, retriever, _, _ = setup
     monkeypatch.setenv("SINGLE_PAPER_DEEPSEEK_API_KEY", "test-key")

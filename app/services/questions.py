@@ -160,11 +160,13 @@ class QuestionService:
         return titles
 
     def reader_for(self, paper_ids: list[str], *, reranker_precision: RerankerPrecision = "fp32",
-                   model_id: str | None = None) -> RAGReader:
+                   model_id: str | None = None, single_paper_supplement: bool | None = None) -> RAGReader:
         self.validate_papers(paper_ids)
         settings = RAGSettings.from_env()
         profile = get_answer_model(model_id) if model_id or len(paper_ids) == 1 else None
         provider = profile or ModelSettings.from_env()
+        if len(paper_ids) == 1 and single_paper_supplement is not None:
+            settings = settings.model_copy(update={"single_paper_supplement": single_paper_supplement})
         settings = settings.model_copy(update={
             "reranker_precision": reranker_precision,
             "llm_model": provider.model,

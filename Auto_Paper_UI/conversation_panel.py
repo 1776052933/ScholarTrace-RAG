@@ -69,12 +69,14 @@ class _ReaderReply:
         with self._lock:
             self._progress = replace(self._progress, **changes)
 
-    def start(self, conversation_id, *, answer_mode, model_id):
-        Thread(target=self._consume, args=(conversation_id, answer_mode, model_id), daemon=True).start()
+    def start(self, conversation_id, *, answer_mode, model_id, supplement=None):
+        Thread(target=self._consume, args=(conversation_id, answer_mode, model_id, supplement), daemon=True).start()
 
-    def _consume(self, conversation_id, answer_mode, model_id):
+    def _consume(self, conversation_id, answer_mode, model_id, supplement):
         started = perf_counter()
         options = {"model_id": model_id} if model_id else {}
+        if supplement is not None:
+            options["single_paper_supplement"] = supplement
         done = False
         try:
             for event in stream_conversation(conversation_id, self.question, answer_mode=answer_mode, **options):
@@ -328,7 +330,7 @@ def render_thread_dialog(action, conversation_id, title, prefix):
 
 
 def render_conversation(paper_ids, *, key, question_label, submit_label,
-                        navigation=None, paper_title=None, model_options=None, expanded_key=None):
+                        navigation=None, paper_title=None, model_options=None, expanded_key=None, read_only=False):
     prefix = conversation_prefix(paper_ids, key)
     project_chat = paper_title is not None
     widget_key = prefix + "_selected"
@@ -447,6 +449,9 @@ def render_conversation(paper_ids, *, key, question_label, submit_label,
                          for turn in older + turns):
         st.error(error["message"])
     model_id = None
+    if read_only:
+        st.info("当前论文索引不可用，仍可查看历史对话。请核对索引配置后再提问。")
+        return
     ready_to_ask = connected and reply is None and not (snapshot or {}).get("active_turn_id")
     if connected and model_options is None:
         try:
@@ -479,6 +484,12 @@ def render_conversation(paper_ids, *, key, question_label, submit_label,
                     model_column = speed_column = st.container()
         else:
             send = st.container()
+        supplement = None
+        if single_paper:
+            supplement = speed_column.toggle(
+                "补检", key=prefix + "_supplement", disabled=not connected, width="content",
+                help="按需补检。遇到列表、对比或关键线索不足时，最多再检索一次并补充 3 段原文。",
+            )
         if choices:
             selectable = list(choices) if project_chat or single_paper else [None, *choices]
             model_key = prefix + "_answer_model"
@@ -531,7 +542,7 @@ def render_conversation(paper_ids, *, key, question_label, submit_label,
             replies[conversation_id] = reply
             st.session_state[prefix + "_thread"] = conversation_id
             st.session_state[offset_key] = 0
-            reply.start(conversation_id, answer_mode=answer_mode, model_id=model_id)
+            reply.start(conversation_id, answer_mode=answer_mode, model_id=model_id, supplement=supplement)
             st.session_state[prefix + "_clear_question"] = True
             st.rerun()
         with transcript, st.chat_message("user"):
@@ -541,6 +552,8 @@ def render_conversation(paper_ids, *, key, question_label, submit_label,
             text = st.empty()
             accumulated = ""
             options = {"model_id": model_id} if model_id else {}
+            if supplement is not None:
+                options["single_paper_supplement"] = supplement
             for event in stream_conversation(conversation_id, question.strip(), answer_mode=answer_mode, **options):
                 if event["event"] == "status":
                     progress.caption(STREAM_STAGES.get(event["data"].get("stage"), "正在处理…"))

@@ -123,15 +123,18 @@ class GraphSearchAgent:
         plan = _plan(state["plan"])
         result = SearchResult.model_validate(state["cumulative_result"])
         evaluation = SearchEvaluation.model_validate(state["evaluation"])
-        next_plan = self.agent.reflector.reflect(plan, result, evaluation)
+        next_plan = None
         timed_out = monotonic() >= state["deadline"]
+        if evaluation.need_refine and state["round_number"] < self.max_rounds and not timed_out:
+            next_plan = self.agent.reflector.reflect(plan, result, evaluation)
+            timed_out = monotonic() >= state["deadline"]
         continue_search = (evaluation.need_refine and next_plan is not None and state["round_number"] < self.max_rounds
                            and not timed_out)
         reason = (
             "搜索结果质量达到阈值" if not evaluation.need_refine
             else "搜索超时，已返回当前候选论文" if timed_out
             else "达到最大搜索轮次" if state["round_number"] >= self.max_rounds
-            else "搜索覆盖度已达到停止阈值" if next_plan is None
+            else "没有新的检索方向" if next_plan is None
             else next_plan.strategy
         )
         reflection = Reflection(

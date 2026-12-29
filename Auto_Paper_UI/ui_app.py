@@ -1234,6 +1234,8 @@ def render_controls() -> tuple[RunOptions, bool]:
     status = api_status()
     connected = bool(status["connected"])
     st.session_state["api_connected"] = connected
+    if status.get("index_warning"):
+        st.warning(status["index_warning"])
     workflow_active = bool(st.session_state.get("active_workflow_job_id"))
     cancelling = workflow_active and bool(st.session_state.get("research_cancelling"))
     with st.sidebar, st.container(horizontal=True, vertical_alignment="center", gap="small"):
@@ -1835,6 +1837,7 @@ def _timestamp(value: str | None) -> float:
 
 
 def render_reader(papers, outputs, recent):
+    unavailable = {p["paper_id"] for p in papers if p.get("_history_only")}
     labels = {p["paper_id"]: str(p.get("title") or p["paper_id"]) for p in papers}
     if not labels:
         st.info("请先从检索结果入库论文，或在论文库上传 PDF。")
@@ -1875,7 +1878,8 @@ def render_reader(papers, outputs, recent):
             active = set(ids) == set(scope)
             if not active and not any(keyword.casefold() in labels[pid].casefold() for pid in ids):
                 continue
-            container = _reader_project(ids, labels, active=active, connected=connected)
+            container = _reader_project(ids, labels, active=active,
+                                        connected=connected and unavailable.isdisjoint(ids))
             if active:
                 threads = container
 
@@ -1907,7 +1911,8 @@ def render_reader(papers, outputs, recent):
                     with st.chat_message("assistant"):
                         render_answer(answer, key=f"saved_reader_{paper_id}_{index}", compact=True)
         render_conversation(scope, key="paper", question_label="论文问题", submit_label="发送问题",
-                            navigation=threads, paper_title=heading, model_options=models, expanded_key="reader_expanded")
+                            navigation=threads, paper_title=heading, model_options=models, expanded_key="reader_expanded",
+                            read_only=not unavailable.isdisjoint(scope))
         if output.get("answer_error"):
             st.error(str(output["answer_error"]))
 
@@ -2271,6 +2276,12 @@ def render_workspace(page, result):
             pid = paper["paper_id"]
             if pid not in known or pid in ready:
                 ready[pid] = {**paper, **ready.get(pid, {})}
+    # Keep history visible when a restored database points to an older index.
+    # Never treat a deleted paper or an orphaned session as available.
+    for paper in papers:
+        pid = paper["paper_id"]
+        if pid in activity and pid not in ready:
+            ready[pid] = {**paper, "_history_only": True}
     recent = [s for s in recent if s["paper_ids"] and set(s["paper_ids"]).issubset(ready)]
     if page == "reader":
         if connected:

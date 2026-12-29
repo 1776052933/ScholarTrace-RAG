@@ -6,6 +6,7 @@ from typing import Any, Mapping, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.research.targets import missing_targets
 from .config import SearchAgentConfig
 from .llm_client import DeepSeekClient
 from .prompts import SEARCH_PLANNER_PROMPT
@@ -71,8 +72,17 @@ class SearchPlanner:
         """为自主多轮 Pipeline 生成带内部任务字段的可执行计划。"""
         if self.config.use_llm or self.llm_client is not None:
             public_plan = self.create_plan(search_input, search_round=round_number)
-            return _executable_plan(public_plan, search_input, self.config.results_per_task)
-        return self._rule_plan(search_input, round_number, reflection)
+            plan = _executable_plan(public_plan, search_input, self.config.results_per_task)
+        else:
+            plan = self._rule_plan(search_input, round_number, reflection)
+        if round_number == 1:
+            seen = {q.query.casefold() for q in plan.queries}
+            direct = [SearchTask(id=f"target-{i}", sub_query_index=0, source="all", query=t,
+                                 purpose="定位指定论文", priority="high", limit=self.config.results_per_task)
+                      for i, t in enumerate(missing_targets(search_input.original_query, [])[:3])
+                      if t.casefold() not in seen]
+            plan.queries = direct + plan.queries
+        return plan
 
     def _rule_plan(
         self,

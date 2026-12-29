@@ -44,6 +44,7 @@ from rag_reader.extractor import PaperKnowledgeParseError
 from rag_reader.llm_client import DeepSeekNetworkError, DeepSeekTimeoutError
 from rag_reader.schema import PaperKnowledge
 from rag_reader.store_factory import milvus_index_scope
+from app.services.index_audit import IndexAudit, inspect_index
 from app.papers.database import DatabaseManager
 from app.storage.database_config import data_root as resolve_data_root, database_url as resolve_database_url
 from app.papers.models import PaperModel, PaperFileModel
@@ -97,6 +98,19 @@ def create_app(
     conversations = ConversationService(database, questions)
     library = PaperLibraryService(database, root, ingestions)
 
+    async def check_index():
+        while True:
+            try:
+                app.state.index_audit = await anyio.to_thread.run_sync(
+                    inspect_index, database, abandon_on_cancel=True)
+            except Exception:
+                logger.exception("Index diagnostic unavailable")
+                app.state.index_audit = IndexAudit("暂时无法核对索引，历史对话仍可查看。")
+            if not app.state.index_audit.warning:
+                return
+            logger.warning("%s", app.state.index_audit.warning)
+            await anyio.sleep(60)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         root.mkdir(parents=True, exist_ok=True)
@@ -111,6 +125,7 @@ def create_app(
         try:
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(_maintain_research_models, runner.research_models)
+                tasks.start_soon(check_index)
                 try:
                     yield
                 finally:
@@ -120,6 +135,7 @@ def create_app(
 
     app = FastAPI(title="ScholarTrace Research API", version="4.2.0", lifespan=lifespan)
     app.state.database = database
+    app.state.index_audit = IndexAudit()
     app.state.runner = runner
     app.state.ingestions = ingestions
     app.state.questions = questions
@@ -142,6 +158,7 @@ def create_app(
         keys = search_api_keys()
         return {
             "connected": True,
+            "index_warning": app.state.index_audit.warning,
             "database": True,
             "database_backend": database.engine.url.get_backend_name(),
             "database_name": _database_name(database),
@@ -292,7 +309,8 @@ def create_app(
                 embedding_status=(
                     "REINDEX_REQUIRED"
                     if scope and row.embedding_status.casefold() == "completed"
-                    and not (row.index_signature or "").startswith(scope)
+                    and (not (row.index_signature or "").startswith(scope)
+                         or row.paper_id in app.state.index_audit.unavailable)
                     else row.embedding_status
                 ),
             ) for row in rows]
@@ -567,7 +585,8 @@ def create_app(
                                   request: Request):
         try:
             turn = await run_in_threadpool(conversations.begin, conversation_id, body.question,
-                                           answer_mode=body.answer_mode, model_id=body.model_id)
+                                           answer_mode=body.answer_mode, model_id=body.model_id,
+                                           single_paper_supplement=body.single_paper_supplement)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="conversation or paper not found") from exc
         except (ConversationBusyError, PaperIndexUnavailableError) as exc:

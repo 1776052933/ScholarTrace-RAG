@@ -17,6 +17,7 @@ class SearchAgentConfig:
     min_relevant_papers: int = 5
     relevance_threshold: float = 0.25
     quality_threshold: float = 0.72
+    coverage_threshold: float = 0.7
     request_timeout_seconds: float = 20.0
     use_llm: bool = False
     serpapi_api_key: str = field(default="", repr=False)
@@ -35,6 +36,7 @@ class SearchAgentConfig:
             target_papers=int(env.get("SEARCH_AGENT_TARGET_PAPERS", cls.target_papers)),
             min_relevant_papers=int(env.get("SEARCH_AGENT_MIN_RELEVANT", cls.min_relevant_papers)),
             relevance_threshold=float(env.get("SEARCH_AGENT_RELEVANCE_THRESHOLD", cls.relevance_threshold)),
+            coverage_threshold=float(env.get("SEARCH_AGENT_COVERAGE_THRESHOLD", cls.coverage_threshold)),
             quality_threshold=float(env.get("SEARCH_AGENT_QUALITY_THRESHOLD", cls.quality_threshold)),
             request_timeout_seconds=float(env.get("SEARCH_AGENT_TIMEOUT", cls.request_timeout_seconds)),
             use_llm=env.get("SEARCH_AGENT_USE_LLM", "false").lower() in {"1", "true", "yes"},

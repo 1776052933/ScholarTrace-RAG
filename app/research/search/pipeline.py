@@ -88,13 +88,14 @@ class SearchAgent:
             except Exception:
                 logger.warning("DeepSeek 搜索评估失败，使用规则回退", exc_info=True)
                 final_evaluation = self.evaluator.evaluate_with_rules(cumulative_result, strategy)
-            pending_plan = self.reflector.reflect(strategy, cumulative_result, final_evaluation)
+            if final_evaluation.need_refine and round_number < self.config.max_rounds:
+                pending_plan = self.reflector.reflect(strategy, cumulative_result, final_evaluation)
             reflection = Reflection(
                 should_continue=pending_plan is not None,
                 reason=(
                     pending_plan.strategy
                     if pending_plan is not None
-                    else "搜索覆盖度已达到停止阈值"
+                    else "搜索结果质量达到阈值" if not final_evaluation.need_refine else "没有新的检索方向"
                 ),
                 add_keywords=(
                     [query.query for query in pending_plan.queries]

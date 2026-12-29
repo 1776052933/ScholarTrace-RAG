@@ -62,6 +62,7 @@ def api_status() -> dict[str, Any]:
     )}
     result["database_backend"] = str(status.get("database_backend") or "")
     result["database_name"] = str(status.get("database_name") or "")
+    result["index_warning"] = str(status.get("index_warning") or "")
     return result
 
 
@@ -291,12 +292,14 @@ def answer_models() -> list[dict[str, str]]:
 
 
 def stream_conversation(conversation_id: str, question: str, *, answer_mode: str = "standard",
-                        model_id: str | None = None):
+                        model_id: str | None = None, single_paper_supplement: bool | None = None):
     """Consume POST SSE as it arrives; a missing final done event is a failed exchange."""
     done = False
     try:
         timeout = httpx.Timeout(240.0, connect=10.0)
         payload = {"question": question, "answer_mode": answer_mode}
+        if single_paper_supplement is not None:
+            payload["single_paper_supplement"] = single_paper_supplement
         if model_id:
             payload["model_id"] = model_id
         with httpx.Client(base_url=_base_url(), timeout=timeout) as client:

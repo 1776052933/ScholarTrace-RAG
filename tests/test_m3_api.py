@@ -9,6 +9,29 @@ from app.api.main import create_app
 from app.papers.models import PaperModel
 
 
+def test_index_audit_separates_old_signature_missing_and_clean_db(monkeypatch):
+    from types import SimpleNamespace
+    from app.services.index_audit import check_signatures
+    from rag_reader.config import RAGSettings
+    from rag_reader.store_factory import milvus_index_scope
+
+    settings = RAGSettings(vector_backend="milvus", collection_name="current")
+    signature = milvus_index_scope(settings) + ":bge:1024"
+    old = ("old", signature.replace(":current:", ":previous:"))
+    assert not check_signatures([], settings).warning
+    assert "不匹配" in check_signatures([old], settings).warning
+    store = SimpleNamespace(client=SimpleNamespace(close=lambda: None),
+                            preflight_ingestion=lambda **kwargs: True,
+                            existing_signature=lambda: signature, has_paper=lambda pid: pid == "ok")
+    monkeypatch.setattr("app.services.index_audit.create_vector_store", lambda _: store)
+    rows = [old, ("ok", signature)]
+    assert not check_signatures(rows, settings).warning
+    assert check_signatures(rows + [("missing", signature), ("other", signature+"0")],
+                            settings).unavailable == {"missing", "other"}
+    store.preflight_ingestion = lambda **kwargs: False
+    assert check_signatures(rows, settings).unavailable == {"ok"}
+
+
 def test_api_requires_reindex_for_legacy_completed_paper(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("RAG_VECTOR_BACKEND", "milvus")
     monkeypatch.setenv("RAG_COLLECTION_NAME", "paper_chunks_m3")

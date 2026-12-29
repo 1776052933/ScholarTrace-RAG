@@ -714,6 +714,26 @@ def test_library_multi_paper_answer_and_resume(monkeypatch):
     assert not any(button.label == "准备导出本次问答" for button in restored.button)
 
 
+def test_read_only_history_when_index_changes(monkeypatch):
+    client = _offline_api(monkeypatch, index_warning="请核对索引配置")
+    import conversation_panel
+    sessions = [dict(conversation_id="old", title="Earlier", paper_ids=["p"],
+                     updated_at="2026-10-01T10:00", last_question_at="2026-10-01T10:00")]
+    monkeypatch.setattr(client, "paper_library", lambda: [
+        dict(paper_id="p", title="Paper", embedding_status="REINDEX_REQUIRED")])
+    for module in (client, conversation_panel):
+        monkeypatch.setattr(module, "recent_conversations", lambda *args, **kwargs: sessions)
+    monkeypatch.setattr(conversation_panel, "get_conversation", lambda cid: {"turns": [
+        dict(turn_id="t", turn_number=1, status="completed", question="Earlier question",
+             answer=dict(answer="Earlier answer", confidence=1, citations=[]))]})
+    app = AppTest.from_file(str(APP_PATH)).run(timeout=20)
+    app.button(key="resume_old").click().run(timeout=20)
+    assert not app.exception
+    assert any("Earlier answer" in str(m.value) for m in app.markdown)
+    assert any("仍可查看历史" in m.value for m in app.info)
+    assert not any(b.label == "发送问题" for b in app.button)
+
+
 def test_single_paper_fast_mode_and_model_are_sent_to_api(monkeypatch):
     _offline_api(monkeypatch)
     import conversation_panel
@@ -725,8 +745,8 @@ def test_single_paper_fast_mode_and_model_are_sent_to_api(monkeypatch):
         {"id": "deepseek", "label": "DeepSeek V4 Pro"}, {"id": "qwen", "label": "Qwen3-4B（本机）"},
     ])
 
-    def stream(cid, question, *, answer_mode, model_id):
-        modes.append((answer_mode, model_id))
+    def stream(cid, question, *, answer_mode, model_id, single_paper_supplement):
+        modes.append((answer_mode, model_id, single_paper_supplement))
         yield {"event": "done", "data": {"answer_id": "answer-1", "answer": {"answer": "Result"}}}
 
     monkeypatch.setattr(conversation_panel, "stream_conversation", stream)
@@ -739,6 +759,9 @@ render_conversation(["paper-1"], key="paper", question_label="论文问题", sub
     chooser = next(widget for widget in app.selectbox if widget.label == "回答速度")
     assert chooser.value == "standard"
     chooser.set_value("fast")
+    toggle = next(widget for widget in app.toggle if widget.label == "补检")
+    assert not toggle.value
+    toggle.set_value(True)
     models = next(widget for widget in app.selectbox if widget.label == "回答模型")
     assert models.value == "deepseek"
     models.set_value("qwen")
@@ -746,7 +769,7 @@ render_conversation(["paper-1"], key="paper", question_label="论文问题", sub
     next(button for button in app.button if button.label == "回答").click()
     app.run(timeout=20)
     assert not app.exception
-    assert modes == [("fast", "qwen")]
+    assert modes == [("fast", "qwen", True)]
 
 
 def test_single_paper_answer_shows_available_citations_without_self_reported_confidence():

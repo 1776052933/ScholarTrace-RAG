@@ -91,6 +91,11 @@ class MilvusVectorStore:
             raise self._incompatible("向量维度不一致")
         return True
 
+    def existing_signature(self) -> str:
+        """Read the collection fingerprint without loading the embedding model."""
+        meta = json.loads(self.client.describe_collection(self.collection_name)["description"])
+        return f"{self.index_scope}:{meta['embedding']}:{meta['dimension']}"
+
     def _incompatible(self, reason: str) -> IndexCompatibilityError:
         return IndexCompatibilityError(
             f"Milvus 集合 {self.collection_name} 的{reason}。"

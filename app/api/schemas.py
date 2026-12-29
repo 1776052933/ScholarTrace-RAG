@@ -209,6 +209,7 @@ class ConversationMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=2000)
     answer_mode: AnswerMode = "standard"
+    single_paper_supplement: bool | None = None
     model_id: AnswerModelId | None = None
 
     @field_validator("question")
